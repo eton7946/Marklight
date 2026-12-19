@@ -146,6 +146,74 @@ button:focus-visible {
   outline-offset: -2px;
 }
 
+/* 工具列的下拉選單 */
+.menu {
+  position: relative;
+}
+
+.menu summary {
+  list-style: none;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.menu summary::after {
+  content: " ▾";
+  color: var(--fg-soft);
+}
+
+.menu summary:hover,
+.menu[open] summary {
+  background: var(--border);
+}
+
+.menu-items {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 10;
+  display: grid;
+  min-width: 160px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.15);
+}
+
+.menu-items button {
+  text-align: left;
+  white-space: nowrap;
+}
+
+/* 列印（匯出 PDF）：只印 #print-root，其餘介面全部隱藏 */
+#print-root {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    height: auto;
+    display: block;
+    background: #fff;
+  }
+
+  body > :not(#print-root) {
+    display: none !important;
+  }
+
+  #print-root {
+    display: block;
+  }
+}
+
 button[aria-pressed="true"] {
   background: var(--border);
   border-color: var(--fg-soft);

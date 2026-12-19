@@ -92,3 +92,52 @@ export function classifyLink(url: string): LinkTarget {
   if (/\.(md|markdown|mdown|txt)$/i.test(path)) return { kind: "file", path };
   return { kind: "unsupported" };
 }
+
+const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i;
+const DOCUMENT_EXTENSIONS = /\.(md|markdown|mdown|txt)$/i;
+
+export const isImagePath = (path: string) => IMAGE_EXTENSIONS.test(path);
+export const isDocumentPath = (path: string) => DOCUMENT_EXTENSIONS.test(path);
+
+/** 在資料夾路徑後面接上檔名，沿用該路徑原本的分隔符號。 */
+export function joinPath(dir: string, name: string): string {
+  const sep = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
+  return dir.endsWith("/") || dir.endsWith("\\") ? dir + name : dir + sep + name;
+}
+
+/**
+ * 從 `fromDir` 走到 `target` 的相對路徑，一律用 `/` 分隔（Markdown 裡的寫法）。
+ * 兩者不在同一個磁碟機時無法表示成相對路徑，回傳 null。
+ */
+export function relativePath(fromDir: string, target: string): string | null {
+  const split = (p: string) => p.split(/[\\/]+/).filter((part) => part !== "");
+  const from = split(fromDir);
+  const to = split(target);
+  const windows = /^[a-zA-Z]:/.test(fromDir) || /^[a-zA-Z]:/.test(target);
+  const same = (a: string, b: string) =>
+    windows ? a.toLowerCase() === b.toLowerCase() : a === b;
+
+  if (windows && (from.length === 0 || to.length === 0 || !same(from[0], to[0]))) {
+    return null;
+  }
+  let common = 0;
+  while (common < from.length && common < to.length && same(from[common], to[common])) {
+    common++;
+  }
+  const up = from.slice(common).map(() => "..");
+  return [...up, ...to.slice(common)].join("/") || ".";
+}
+
+/** 路徑放進 `![](…)` 前要跳脫的字元：空白與括號會讓連結提早結束。 */
+export function encodeMarkdownPath(path: string): string {
+  return path.replace(/[%\s()<>]/g, (ch) =>
+    ch === "%" ? "%25" : encodeURIComponent(ch).replace(/[()]/g, (c) => (c === "(" ? "%28" : "%29")),
+  );
+}
+
+/** 插入圖片用的 Markdown。替代文字取檔名（不含副檔名）。 */
+export function imageMarkdown(path: string): string {
+  const name = path.split("/").pop() ?? "";
+  const alt = name.replace(/\.[^.]+$/, "").replace(/[\[\]]/g, "");
+  return `![${alt}](${encodeMarkdownPath(path)})`;
+}

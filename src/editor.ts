@@ -39,6 +39,7 @@ import { tags as t } from "@lezer/highlight";
 
 import { blockPreview } from "./block-preview";
 import { formatKeymap } from "./format";
+import { imagePaste } from "./images";
 import {
   type DocumentContext,
   documentContext,
@@ -144,6 +145,7 @@ export function createEditorState(options: EditorOptions): EditorState {
       EditorView.lineWrapping,
       contextCompartment.of(documentContext.of(options.context)),
       linkClick,
+      imagePaste,
       modeCompartment.of(modeExtensions[options.mode]),
       languageCompartment.of(language(options.syntax)),
       keymap.of([

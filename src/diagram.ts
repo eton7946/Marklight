@@ -19,7 +19,7 @@ const isDark = () => {
 
 let loader: Promise<typeof import("mermaid").default> | undefined;
 
-function loadMermaid() {
+function loadMermaid(dark: boolean) {
   loader ??= import("mermaid").then(({ default: mermaid }) => mermaid);
   return loader.then((mermaid) => {
     // 每次繪製前都設定一次，切換主題後新畫的圖才會跟著換色
@@ -27,27 +27,28 @@ function loadMermaid() {
       startOnLoad: false,
       // strict：圖表裡的 HTML 標籤會被跳脫，點擊事件也不會執行
       securityLevel: "strict",
-      theme: isDark() ? "dark" : "default",
+      theme: dark ? "dark" : "default",
       fontFamily: "inherit",
     });
     return mermaid;
   });
 }
 
-const cacheKey = (code: string) => (isDark() ? "D" : "L") + code;
+const cacheKey = (code: string, dark = isDark()) => (dark ? "D" : "L") + code;
 
 /** 已經畫過就立刻回傳結果，否則回傳 undefined。 */
 export function cachedDiagram(code: string): Result | undefined {
   return cache.get(cacheKey(code));
 }
 
-export function renderDiagram(code: string): Promise<Result> {
-  const key = cacheKey(code);
+/** `dark` 沒給時跟著畫面主題；匯出時固定用亮色。 */
+export function renderDiagram(code: string, dark = isDark()): Promise<Result> {
+  const key = cacheKey(code, dark);
   const done = cache.get(key);
   if (done) return Promise.resolve(done);
   let job = pending.get(key);
   if (!job) {
-    job = loadMermaid()
+    job = loadMermaid(dark)
       .then(async (mermaid): Promise<Result> => {
         const id = `ml-diagram-${++counter}`;
         try {

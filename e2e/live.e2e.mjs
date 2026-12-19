@@ -1,11 +1,18 @@
 // 用真正的 Chrome 驗證即時渲染：游標進出、輸入法組字、內容往返一致。
 // 執行：npm run build && npm run e2e
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, mkdirSync } from "node:fs";
 import { preview } from "vite";
 import { chromium } from "playwright-core";
 
 const sample = readFileSync(new URL("./sample.md", import.meta.url), "utf8");
+// 用真正的 Rust 核心把範例轉成 HTML，匯出測試才是驗證實際的輸出
+const coreHtml = execFileSync(
+  "cargo",
+  ["run", "-q", "-p", "marklight-core", "--example", "render", "--", "--inline-math", "--highlight", "--alerts"],
+  { input: sample, encoding: "utf8", cwd: new URL("..", import.meta.url).pathname },
+);
 const shots = new URL("./screenshots/", import.meta.url);
 mkdirSync(shots, { recursive: true });
 
@@ -19,7 +26,7 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 
 // 假的 Tauri 後端：只提供介面啟動需要的指令
-await page.addInitScript((text) => {
+await page.addInitScript(({ text, coreHtml }) => {
   if (!localStorage.getItem("marklight.settings")) {
     localStorage.setItem(
       "marklight.settings",
@@ -35,15 +42,20 @@ await page.addInitScript((text) => {
     "/notes/子資料夾": [{ name: "深.md", path: "/notes/子資料夾/深.md", isDir: false }],
   };
   window.__saved = null;
+  window.__savedPath = null;
   window.__opened = [];
+  window.__images = [];
+  window.__printed = 0;
+  window.__useCoreHtml = false;
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },
       currentWebview: { label: "main", windowLabel: "main" },
     },
     transformCallback: () => 0,
+    convertFileSrc: (path) => `http://asset.localhost/${encodeURIComponent(path)}`,
     unregisterCallback: () => {},
-    invoke: async (cmd, args) => {
+    invoke: async (cmd, args, options) => {
       switch (cmd) {
         case "startup_file":
           return "/tmp/sample.md";
@@ -66,13 +78,27 @@ await page.addInitScript((text) => {
           return args.buttons?.OkCancelCustom?.[0] ?? args.buttons?.ok ?? "放棄修改";
         case "save_document":
           window.__saved = args.document.text;
+          window.__savedPath = args.path;
           return null;
+        case "save_image": {
+          const name = decodeURIComponent(options.headers["x-marklight-name"]);
+          const dir = decodeURIComponent(options.headers["x-marklight-dir"]);
+          window.__images.push({ dir, name, size: args.length });
+          return `${dir}/${name}`;
+        }
+        case "import_image":
+          return `${args.dir}/${args.source.split("/").pop()}`;
+        case "print_window":
+          window.__printed++;
+          return null;
+        case "plugin:dialog|save":
+          return "/notes/匯出.html";
         case "plugin:opener|open_url":
           window.__opened.push(args.url);
           return null;
         case "analyze":
           return {
-            html: "",
+            html: window.__useCoreHtml ? coreHtml : "",
             outline: [],
             wordCount: { words: 0, characters: 0, lines: 0 },
           };
@@ -81,7 +107,7 @@ await page.addInitScript((text) => {
       }
     },
   };
-}, sample);
+}, { text: sample, coreHtml });
 
 const shot = (name) =>
   page.screenshot({ path: new URL(`${name}.png`, shots).pathname });
@@ -511,6 +537,87 @@ try {
     await page.locator(".ml-h1").first().evaluate((el) => getComputedStyle(el).letterSpacing),
     "3px",
   );
+
+  // ---- 階段 5：貼上圖片 ----
+  await page.locator(".tree-file", { hasText: "other.md" }).click();
+  await page.waitForFunction(() =>
+    document.querySelector(".cm-content")?.innerText.includes("另一份文件"),
+  );
+  await clickText("第三段");
+  await page.keyboard.press("End");
+  await page.evaluate(() => {
+    const png = Uint8Array.from(
+      atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="),
+      (c) => c.charCodeAt(0),
+    );
+    const data = new DataTransfer();
+    data.items.add(new File([png], "image.png", { type: "image/png" }));
+    document
+      .querySelector(".cm-content")
+      .dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await page.waitForFunction(() => window.__images.length === 1);
+  const pasted = await page.evaluate(() => window.__images[0]);
+  assert.equal(pasted.dir, "/notes/assets", "圖片存到文件旁的 assets 資料夾");
+  assert.match(pasted.name, /^image-\d{8}-\d{6}\.png$/, "剪貼簿圖片用時間命名");
+  assert.equal(pasted.size, 70, "圖片位元組完整送到後端");
+  text = await save();
+  assert.ok(
+    text.includes(`第三段![${pasted.name.replace(".png", "")}](assets/${pasted.name})`),
+    `插入相對路徑的圖片語法：${text.slice(-80)}`,
+  );
+  await clickText("第二段");
+  assert.equal(
+    await page.locator(".ml-image").getAttribute("src"),
+    `http://asset.localhost/${encodeURIComponent("/notes/assets/" + pasted.name)}`,
+    "本機圖片經資產協定顯示",
+  );
+
+  // ---- 階段 5：匯出 ----
+  await page.evaluate(() => (window.__useCoreHtml = true));
+  await page.locator(".menu summary").click();
+  await page.locator('[data-action="exportHtml"]').click();
+  await page.waitForFunction(() => window.__savedPath === "/notes/匯出.html", null, { timeout: 60000 });
+  const exported = await page.evaluate(() => window.__saved);
+  assert.ok(exported.startsWith("<!doctype html>"));
+  assert.ok(exported.includes("<title>Marklight 即時渲染</title>"), "標題取第一個標題");
+  assert.ok(exported.includes("<math"), "公式轉成 MathML");
+  assert.ok(!exported.includes("data-math-style"));
+  assert.ok(exported.includes('<div class="diagram"><svg'), "Mermaid 轉成內嵌 SVG");
+  assert.ok(!exported.includes("language-mermaid"));
+  assert.ok(exported.includes('<nav class="toc">') && exported.includes('href="#清單"'), "目錄含錨點");
+  assert.ok(!exported.includes("data-sourcepos"));
+  assert.ok(!exported.includes("<script"), "匯出的 HTML 不含指令碼");
+  assert.equal(await page.locator(".menu[open]").count(), 0, "選完後選單收起");
+
+  // 匯出的檔案單獨開啟也能正常顯示
+  const standalone = await browser.newPage({ viewport: { width: 900, height: 1200 } });
+  const standaloneErrors = [];
+  standalone.on("pageerror", (e) => standaloneErrors.push(String(e)));
+  await standalone.setContent(exported);
+  assert.equal(await standalone.locator("math").count(), 2);
+  assert.equal(await standalone.locator(".diagram svg").count(), 1);
+  assert.equal(await standalone.locator(".toc a").count(), 3);
+  assert.equal(await standalone.locator("table").count(), 1);
+  await standalone.screenshot({ path: new URL("11-exported-html.png", shots).pathname, fullPage: true });
+  assert.deepEqual(standaloneErrors, []);
+  await standalone.close();
+
+  // PDF：排版放進列印區域並呼叫系統列印
+  await page.locator(".menu summary").click();
+  await page.locator('[data-action="exportPdf"]').click();
+  await page.waitForFunction(() => window.__printed === 1, null, { timeout: 60000 });
+  assert.equal(await page.locator("#print-root").isVisible(), false, "列印區域平常看不到");
+  await page.emulateMedia({ media: "print" });
+  assert.equal(await page.locator("#print-root").isVisible(), true, "列印時只顯示文件內容");
+  assert.equal(await page.locator("#toolbar").isVisible(), false);
+  assert.equal(await page.locator("#sidebar").isVisible(), false);
+  assert.equal(await page.locator("#print-root .diagram svg").count(), 1);
+  const pdf = await page.pdf({ format: "A4" });
+  assert.ok(pdf.length > 20000, `PDF 有內容（${pdf.length} bytes）`);
+  const pages = (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+  assert.ok(pages >= 2, `長文件會分頁，不會被裁成一頁（${pages} 頁）`);
+  await page.emulateMedia({ media: "screen" });
 
   assert.deepEqual(errors, [], "頁面不應有未處理的錯誤");
   console.log("e2e 全部通過");

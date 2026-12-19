@@ -1,5 +1,6 @@
 import { EditorView } from "@codemirror/view";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
@@ -13,8 +14,17 @@ import {
   setSyntaxSettings,
   setViewModes,
 } from "./editor";
+import { exportTitle, htmlDocument, prepareExportBody, stagePrint } from "./export";
 import { FileTree } from "./file-tree";
-import { dirname } from "./paths";
+import { insertImages } from "./images";
+import {
+  dirname,
+  isDocumentPath,
+  isImagePath,
+  joinPath,
+  relativePath,
+  resolveLocalPath,
+} from "./paths";
 import type { DocumentContext } from "./live-preview";
 import { renderMath } from "./math";
 import { type Theme, loadSettings, saveSettings } from "./settings";
@@ -66,6 +76,17 @@ function editorContext(): DocumentContext {
         message(String(err), { title: "無法開啟連結", kind: "error" }),
       ),
     openFile: (path) => void openWithConfirm(path),
+    savePastedImage: async (file, name) => {
+      const dir = await imageFolder();
+      if (!dir) return null;
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        return imageReference(await backend.saveImage(dir, name, bytes));
+      } catch (err) {
+        await message(String(err), { title: "無法儲存圖片", kind: "error" });
+        return null;
+      }
+    },
   };
 }
 
@@ -254,6 +275,108 @@ async function openFile() {
   }
 }
 
+// ---- 圖片 ----------------------------------------------------------------
+
+/** 圖片統一放在文件旁的這個資料夾。 */
+const IMAGE_FOLDER = "assets";
+
+/** 文件還沒存檔就不知道圖片該放哪裡，先請使用者存檔。 */
+async function imageFolder(): Promise<string | null> {
+  if (!doc.path && !(await saveFileAs())) {
+    setStatus("要先儲存文件，才能插入圖片");
+    return null;
+  }
+  return joinPath(dirname(doc.path!), IMAGE_FOLDER);
+}
+
+/** 圖片的絕對路徑 → 寫進 Markdown 的路徑（能相對就相對）。 */
+function imageReference(absolute: string): string {
+  const relative = doc.path ? relativePath(dirname(doc.path), absolute) : null;
+  return relative ?? absolute.replace(/\\/g, "/");
+}
+
+/** 檔案被拖進視窗：文件就開啟，圖片就插入。 */
+async function handleDroppedPaths(paths: string[], at?: number) {
+  const docPath = paths.find(isDocumentPath);
+  if (docPath) {
+    await openWithConfirm(docPath);
+    return;
+  }
+  const images = paths.filter(isImagePath);
+  if (images.length === 0) return;
+  const dir = await imageFolder();
+  if (!dir) return;
+
+  const base = dirname(doc.path!);
+  const references: string[] = [];
+  for (const image of images) {
+    // 已經在文件資料夾底下的圖片直接引用，其他的複製一份過來
+    const inside = relativePath(base, image);
+    if (inside !== null && !inside.startsWith("..")) {
+      references.push(inside);
+      continue;
+    }
+    try {
+      references.push(imageReference(await backend.importImage(image, dir)));
+    } catch (err) {
+      await message(`${image}\n${err}`, { title: "無法複製圖片", kind: "error" });
+    }
+  }
+  insertImages(view, references, at);
+  view.focus();
+}
+
+void getCurrentWebview().onDragDropEvent((event) => {
+  if (event.payload.type !== "drop") return;
+  // 座標是實體像素，換算成 CSS 像素後找出放開的位置
+  const { x, y } = event.payload.position;
+  const ratio = window.devicePixelRatio || 1;
+  const at = view.posAtCoords({ x: x / ratio, y: y / ratio }) ?? undefined;
+  void handleDroppedPaths(event.payload.paths, at);
+});
+
+// ---- 匯出 ----------------------------------------------------------------
+
+const exportName = () => fileName(doc.path).replace(/\.[^.]+$/, "");
+
+async function exportHtml() {
+  const { html } = await backend.analyze(currentText(), settings.syntax);
+  const body = await prepareExportBody(html);
+  const path = await save({
+    filters: [{ name: "HTML", extensions: ["html"] }],
+    defaultPath: doc.path ? doc.path.replace(/\.[^.\\/]+$/, ".html") : `${exportName()}.html`,
+  });
+  if (!path) return;
+  try {
+    await backend.saveDocument(path, {
+      text: htmlDocument(exportTitle(body, exportName()), body.innerHTML),
+      lineEnding: "lf",
+      bom: false,
+    });
+    setStatus(`已匯出 ${fileName(path)}`);
+  } catch (err) {
+    await message(String(err), { title: "無法匯出", kind: "error" });
+  }
+}
+
+/** 匯出 PDF：排好版後開啟系統列印對話框，在裡面選「另存為 PDF」。 */
+async function exportPdf() {
+  const { html } = await backend.analyze(currentText(), settings.syntax);
+  const body = await prepareExportBody(html, {
+    // 本機圖片的相對路徑要換成 WebView 載得到的網址
+    mapImageSrc: (src) => {
+      const local = resolveLocalPath(src, doc.path);
+      return local ? convertFileSrc(local) : src;
+    },
+  });
+  await stagePrint(body);
+  try {
+    await backend.printWindow();
+  } catch (err) {
+    await message(String(err), { title: "無法列印", kind: "error" });
+  }
+}
+
 // ---- 側欄：檔案樹與大綱 --------------------------------------------------
 
 const fileTree = new FileTree({
@@ -398,11 +521,17 @@ const actions: Record<string, () => unknown> = {
     insertTable(view);
   },
   settings: openSettings,
+  exportHtml,
+  exportPdf,
 };
 
 document.getElementById("toolbar")!.addEventListener("click", (event) => {
-  const action = (event.target as HTMLElement).closest("button")?.dataset.action;
-  if (action) void actions[action]?.();
+  const button = (event.target as HTMLElement).closest("button");
+  const action = button?.dataset.action;
+  if (!action) return;
+  // 選了下拉選單裡的項目就把選單收起來
+  button.closest("details")?.removeAttribute("open");
+  void actions[action]?.();
 });
 
 void appWindow.onCloseRequested(async (event) => {

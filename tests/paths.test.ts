@@ -95,3 +95,68 @@ describe("classifyLink", () => {
     }
   });
 });
+
+import {
+  encodeMarkdownPath,
+  imageMarkdown,
+  isDocumentPath,
+  isImagePath,
+  joinPath,
+  relativePath,
+} from "../src/paths";
+
+describe("relativePath", () => {
+  it("同資料夾與子資料夾", () => {
+    expect(relativePath("/home/eton/notes", "/home/eton/notes/a.png")).toBe("a.png");
+    expect(relativePath("/home/eton/notes", "/home/eton/notes/assets/a.png")).toBe("assets/a.png");
+    expect(relativePath("/home/eton/notes/", "/home/eton/notes/assets/a.png")).toBe("assets/a.png");
+  });
+
+  it("往上層走", () => {
+    expect(relativePath("/home/eton/notes/sub", "/home/eton/pics/a.png")).toBe("../../pics/a.png");
+  });
+
+  it("Windows 路徑：不分大小寫，輸出用正斜線", () => {
+    expect(relativePath("C:\\Users\\Eton\\notes", "c:\\users\\eton\\notes\\assets\\圖.png")).toBe(
+      "assets/圖.png",
+    );
+    expect(relativePath("C:\\notes", "C:\\pics\\a.png")).toBe("../pics/a.png");
+  });
+
+  it("不同磁碟機無法表示成相對路徑", () => {
+    expect(relativePath("C:\\notes", "D:\\pics\\a.png")).toBeNull();
+  });
+
+  it("POSIX 路徑區分大小寫", () => {
+    expect(relativePath("/Notes", "/notes/a.png")).toBe("../notes/a.png");
+  });
+
+  it("算出來的路徑可以被 resolveLocalPath 還原", () => {
+    const doc = "C:\\Users\\eton\\notes\\a.md";
+    const image = "C:\\Users\\eton\\pics\\我的 圖 (1).png";
+    const rel = encodeMarkdownPath(relativePath(dirname(doc), image)!);
+    expect(rel).toBe("../pics/我的%20圖%20%281%29.png");
+    expect(resolveLocalPath(rel, doc)).toBe("C:\\Users\\eton\\pics\\我的 圖 (1).png");
+  });
+});
+
+describe("圖片 Markdown", () => {
+  it("替代文字取檔名，路徑跳脫", () => {
+    expect(imageMarkdown("assets/截圖 1.png")).toBe("![截圖 1](assets/截圖%201.png)");
+    expect(imageMarkdown("assets/a[1].png")).toBe("![a1](assets/a[1].png)");
+    expect(imageMarkdown("assets/100%.png")).toBe("![100%](assets/100%25.png)");
+  });
+
+  it("joinPath 沿用分隔符號", () => {
+    expect(joinPath("/home/eton/notes", "assets")).toBe("/home/eton/notes/assets");
+    expect(joinPath("C:\\notes", "assets")).toBe("C:\\notes\\assets");
+    expect(joinPath("C:\\", "assets")).toBe("C:\\assets");
+  });
+
+  it("副檔名判斷", () => {
+    expect(isImagePath("a.PNG")).toBe(true);
+    expect(isImagePath("a.md")).toBe(false);
+    expect(isDocumentPath("a.Markdown")).toBe(true);
+    expect(isDocumentPath("a.png")).toBe(false);
+  });
+});

@@ -3,12 +3,14 @@
 //! 與介面無關的邏輯都放在這裡，方便單獨測試：
 //! - [`document`]：讀寫 Markdown 檔，保留原本的換行符號與 BOM
 //! - [`files`]：列出資料夾內容，供檔案樹使用
+//! - [`images`]：把貼上或拖入的圖片存到文件旁的資料夾
 //! - [`render`]：Markdown 轉 HTML（GFM 加上 Typora 文件列出的擴充語法）
 //! - [`outline`]：擷取標題大綱
 //! - [`stats`]：字數統計（支援中日韓文字）
 
 pub mod document;
 pub mod files;
+pub mod images;
 pub mod outline;
 pub mod render;
 pub mod stats;

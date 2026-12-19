@@ -32,3 +32,17 @@ export function texOf(source: string): { tex: string; display: boolean } {
   }
   return { tex: text.replace(/^\$|\$$/g, ""), display: false };
 }
+
+/**
+ * 匯出用：輸出 MathML。瀏覽器原生就能顯示，不需要另外帶 KaTeX 的樣式與字型，
+ * 匯出的 HTML 才能是單一檔案。
+ */
+export function renderMathML(tex: string, display: boolean): string {
+  return katex.renderToString(tex, {
+    displayMode: display,
+    throwOnError: false,
+    strict: "ignore",
+    trust: false,
+    output: "mathml",
+  });
+}
