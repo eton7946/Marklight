@@ -161,19 +161,39 @@ class AlertLabelWidget extends WidgetType {
   }
 }
 
+type FootnoteIndex = Map<string, { from: number; text: string }>;
+const footnoteIndexes = new WeakMap<object, FootnoteIndex>();
+
+/**
+ * 文件裡所有註腳定義的索引。每個文件版本只掃一次：
+ * 逐一為畫面上的每個註腳去掃整份文件，在大檔案裡會拖慢每一次按鍵。
+ */
+function footnoteIndex(state: EditorState): FootnoteIndex {
+  let index = footnoteIndexes.get(state.doc);
+  if (!index) {
+    index = new Map();
+    let from = 0;
+    for (const line of state.doc.iterLines()) {
+      if (line.startsWith("[^")) {
+        const match = /^\[\^([^\s\[\]]+)\]:(.*)$/.exec(line);
+        // 同一個標籤重複定義時，以第一個為準
+        if (match && !index.has(match[1])) {
+          index.set(match[1], { from, text: match[2].trim() });
+        }
+      }
+      from += line.length + 1;
+    }
+    footnoteIndexes.set(state.doc, index);
+  }
+  return index;
+}
+
 /** 找出註腳定義的位置與內容。 */
 export function footnoteDefinition(
   state: EditorState,
   label: string,
 ): { from: number; text: string } | null {
-  const prefix = `[^${label}]:`;
-  for (let n = 1; n <= state.doc.lines; n++) {
-    const line = state.doc.line(n);
-    if (line.text.startsWith(prefix)) {
-      return { from: line.from, text: line.text.slice(prefix.length).trim() };
-    }
-  }
-  return null;
+  return footnoteIndex(state).get(label) ?? null;
 }
 
 class FootnoteWidget extends WidgetType {
@@ -268,22 +288,7 @@ export function buildDecorations(
   const out: Range<Decoration>[] = [];
   const tree = syntaxTree(state);
 
-  // 文件裡有定義的參照標籤；用到才收集
-  let labels: Set<string> | undefined;
-  const definedLabels = () => {
-    if (!labels) {
-      labels = new Set();
-      tree.iterate({
-        enter: (ref) => {
-          if (ref.name !== "LinkReference") return;
-          const label = ref.node.getChild("LinkLabel");
-          if (label) labels!.add(normalizeLabel(state.sliceDoc(label.from, label.to)));
-          return false;
-        },
-      });
-    }
-    return labels;
-  };
+  const definedLabels = () => referenceLabels(state);
 
   const lineClass = (from: number, to: number, cls: string) => {
     const last = state.doc.lineAt(to).number;
@@ -459,6 +464,31 @@ export function buildDecorations(
   }
 
   return Decoration.set(out, true);
+}
+
+const referenceLabelCache = new WeakMap<object, Set<string>>();
+
+/** 文件裡有定義的參照標籤。每棵語法樹只收集一次，而且不往段落等葉節點裡面找。 */
+function referenceLabels(state: EditorState): Set<string> {
+  const tree = syntaxTree(state);
+  let labels = referenceLabelCache.get(tree);
+  if (!labels) {
+    const found = new Set<string>();
+    tree.iterate({
+      enter: (ref) => {
+        if (ref.name === "LinkReference") {
+          const label = ref.node.getChild("LinkLabel");
+          if (label) found.add(normalizeLabel(state.sliceDoc(label.from, label.to)));
+          return false;
+        }
+        // 連結定義只會出現在文件、引用、清單這些容器底下
+        return /^(Document|Blockquote|BulletList|OrderedList|ListItem)$/.test(ref.name);
+      },
+    });
+    labels = found;
+    referenceLabelCache.set(tree, labels);
+  }
+  return labels;
 }
 
 function decorateLink(

@@ -775,6 +775,50 @@ button[aria-pressed="true"] {
   border-radius: 4px;
 }
 
+#settings {
+  max-height: 86vh;
+  overflow-y: auto;
+}
+
+#setting-keys {
+  display: grid;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.key-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.key-button {
+  min-width: 110px;
+  border-color: var(--border);
+  background: var(--bg-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.key-button.capturing {
+  border-color: var(--accent);
+  font-family: var(--font-ui);
+}
+
+.key-reset {
+  color: var(--fg-soft);
+  font-size: 12px;
+}
+
+.key-notice {
+  grid-column: 1 / -1;
+  color: var(--danger);
+  font-size: 12px;
+}
+
 #settings label.stack {
   display: grid;
   gap: 4px;

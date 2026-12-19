@@ -38,7 +38,6 @@ import {
 import { tags as t } from "@lezer/highlight";
 
 import { blockPreview } from "./block-preview";
-import { formatKeymap } from "./format";
 import { imagePaste } from "./images";
 import {
   type DocumentContext,
@@ -94,6 +93,7 @@ const modeCompartment = new Compartment();
 const contextCompartment = new Compartment();
 const languageCompartment = new Compartment();
 const viewCompartment = new Compartment();
+const keysCompartment = new Compartment();
 
 export interface ViewModes {
   focus: boolean;
@@ -120,8 +120,8 @@ export interface EditorOptions {
   context: DocumentContext;
   syntax: SyntaxSettings;
   view: ViewModes;
-  /** 應用程式層級的快捷鍵（開檔、存檔等），優先於編輯器內建鍵位。 */
-  appKeymap: KeyBinding[];
+  /** 可自訂的快捷鍵（開檔、存檔、粗體等），優先於編輯器內建鍵位。 */
+  keys: KeyBinding[];
   onChange: () => void;
 }
 
@@ -129,7 +129,7 @@ export function createEditorState(options: EditorOptions): EditorState {
   return EditorState.create({
     doc: options.text,
     extensions: [
-      keymap.of([...options.appKeymap, ...formatKeymap]),
+      keysCompartment.of(keymap.of(options.keys)),
       EditorState.phrases.of(zhTW),
       viewCompartment.of(viewExtensions(options.view)),
       highlightSpecialChars(),
@@ -183,4 +183,9 @@ export function setSyntaxSettings(view: EditorView, syntax: SyntaxSettings) {
 
 export function setViewModes(view: EditorView, modes: ViewModes) {
   view.dispatch({ effects: viewCompartment.reconfigure(viewExtensions(modes)) });
+}
+
+/** 偏好設定改了快捷鍵之後，換上新的按鍵對應。 */
+export function setKeys(view: EditorView, keys: KeyBinding[]) {
+  view.dispatch({ effects: keysCompartment.reconfigure(keymap.of(keys)) });
 }

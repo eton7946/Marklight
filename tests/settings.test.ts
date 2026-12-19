@@ -23,6 +23,8 @@ describe("mergeSettings", () => {
       focusMode: true,
       typewriterMode: true,
       folder: "C:\\notes",
+      autoSave: true,
+      keys: { bold: "Mod-Shift-b", focus: "" },
     };
     expect(mergeSettings(saved)).toEqual(saved);
   });
@@ -34,6 +36,8 @@ describe("mergeSettings", () => {
       customCss: 5,
       focusMode: 1,
       folder: "",
+      autoSave: "yes",
+      keys: { bold: 5, italic: null },
       extra: "x",
     });
     expect(merged).toEqual(defaultSettings());

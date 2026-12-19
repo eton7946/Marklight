@@ -1,4 +1,4 @@
-import { EditorView } from "@codemirror/view";
+import { EditorView, type KeyBinding } from "@codemirror/view";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -11,12 +11,15 @@ import {
   createEditorState,
   setDocumentContext,
   setEditorMode,
+  setKeys,
   setSyntaxSettings,
   setViewModes,
 } from "./editor";
 import { exportTitle, htmlDocument, prepareExportBody, stagePrint } from "./export";
 import { FileTree } from "./file-tree";
+import { formatCommands } from "./format";
 import { insertImages } from "./images";
+import { effectiveKeys, findConflict, formatKey, keyFromEvent, withKey } from "./keys";
 import {
   dirname,
   isDocumentPath,
@@ -98,19 +101,48 @@ function createState(text: string) {
     syntax: settings.syntax,
     view: viewModes(),
     onChange: onTextChanged,
-    appKeymap: [
-      { key: "Mod-s", run: () => (void saveFile(), true) },
-      { key: "Mod-Shift-s", run: () => (void saveFileAs(), true) },
-      { key: "Mod-o", run: () => (void openFile(), true) },
-      { key: "Mod-Shift-o", run: () => (void openFolder(), true) },
-      { key: "F8", run: () => (toggleView("focusMode"), true) },
-      { key: "F9", run: () => (toggleView("typewriterMode"), true) },
-      { key: "Mod-n", run: () => (void newFile(), true) },
-      { key: "Mod-/", run: () => (toggleMode(), true) },
-      { key: "Mod-Shift-l", run: () => (togglePane("sidebar"), true) },
-      { key: "Mod-Shift-p", run: () => (togglePane("preview"), true) },
-    ],
+    keys: keyBindings(),
   });
+}
+
+// ---- 指令與快捷鍵 --------------------------------------------------------
+
+interface AppCommand {
+  id: string;
+  label: string;
+  defaultKey: string;
+  run: KeyBinding["run"];
+}
+
+/** 所有可以自訂快捷鍵的指令。函式宣告會提升，所以可以在定義之前引用。 */
+function appCommands(): AppCommand[] {
+  const act = (fn: () => unknown) => () => (void fn(), true);
+  return [
+    { id: "new", label: "新增文件", defaultKey: "Mod-n", run: act(newFile) },
+    { id: "open", label: "開啟檔案", defaultKey: "Mod-o", run: act(openFile) },
+    { id: "openFolder", label: "開啟資料夾", defaultKey: "Mod-Shift-o", run: act(openFolder) },
+    { id: "save", label: "儲存", defaultKey: "Mod-s", run: act(saveFile) },
+    { id: "saveAs", label: "另存新檔", defaultKey: "Mod-Shift-s", run: act(saveFileAs) },
+    { id: "toggleMode", label: "切換原始碼模式", defaultKey: "Mod-/", run: act(toggleMode) },
+    { id: "toggleSidebar", label: "顯示或隱藏側欄", defaultKey: "Mod-Shift-l", run: act(() => togglePane("sidebar")) },
+    { id: "togglePreview", label: "顯示或隱藏預覽", defaultKey: "Mod-Shift-p", run: act(() => togglePane("preview")) },
+    { id: "focusMode", label: "專注模式", defaultKey: "F8", run: act(() => toggleView("focusMode")) },
+    { id: "typewriterMode", label: "打字機模式", defaultKey: "F9", run: act(() => toggleView("typewriterMode")) },
+    { id: "exportHtml", label: "匯出 HTML", defaultKey: "", run: act(exportHtml) },
+    { id: "exportPdf", label: "匯出 PDF", defaultKey: "", run: act(exportPdf) },
+    ...formatCommands,
+  ];
+}
+
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** 依目前的設定組出按鍵對應；沒有設定按鍵的指令不綁定。 */
+function keyBindings(): KeyBinding[] {
+  const commands = appCommands();
+  const keys = effectiveKeys(commands, settings.keys);
+  return commands
+    .filter((c) => keys.get(c.id))
+    .map((c) => ({ key: keys.get(c.id)!, run: c.run }));
 }
 
 function viewModes() {
@@ -167,11 +199,91 @@ function onTextChanged() {
   updateTitle();
   window.clearTimeout(analyzeTimer);
   analyzeTimer = window.setTimeout(refreshAnalysis, 150);
+  scheduleSafetyNet();
+}
+
+// ---- 自動儲存與當機復原 --------------------------------------------------
+
+const SAFETY_DELAY = 2000;
+let safetyTimer: number | undefined;
+
+/** 停止輸入一小段時間後：有開自動儲存就存檔，否則把未儲存的內容寫成草稿。 */
+function scheduleSafetyNet() {
+  window.clearTimeout(safetyTimer);
+  safetyTimer = window.setTimeout(() => void runSafetyNet(), SAFETY_DELAY);
+}
+
+async function runSafetyNet() {
+  if (!isDirty()) {
+    await dropDraft();
+    return;
+  }
+  if (settings.autoSave && doc.path) {
+    if (await writeTo(doc.path, { quiet: true })) setStatus(`已自動儲存 ${new Date().toLocaleTimeString()}`);
+    return;
+  }
+  try {
+    await backend.writeDraft({
+      path: doc.path,
+      text: currentText(),
+      lineEnding: doc.lineEnding,
+      bom: doc.bom,
+      savedAt: Date.now(),
+    });
+  } catch {
+    // 草稿是額外的保險，寫不了不該打斷編輯
+  }
+}
+
+/** 內容已存檔或已放棄時，草稿就不需要了。 */
+async function dropDraft() {
+  window.clearTimeout(safetyTimer);
+  try {
+    await backend.clearDraft();
+  } catch {
+    // 同上
+  }
+}
+
+/** 啟動時檢查上次有沒有留下草稿；使用者同意就復原。回傳是否已復原。 */
+async function offerRecovery(): Promise<boolean> {
+  let draft: backend.Draft | null = null;
+  try {
+    draft = await backend.readDraft();
+  } catch {
+    return false;
+  }
+  if (!draft) return false;
+
+  const when = draft.savedAt ? new Date(draft.savedAt).toLocaleString() : "上次";
+  const restore = await ask(
+    `「${fileName(draft.path)}」有尚未儲存的修改（${when}），可能是上次沒有正常關閉。要復原嗎？`,
+    { title: "復原未儲存的內容", kind: "warning", okLabel: "復原", cancelLabel: "捨棄" },
+  );
+  if (!restore) {
+    await dropDraft();
+    return false;
+  }
+  // 以磁碟上的版本當「已儲存」的基準，復原的內容才會顯示成未儲存
+  let onDisk = "";
+  if (draft.path) {
+    try {
+      onDisk = (await backend.openDocument(draft.path)).text;
+    } catch {
+      // 原檔已經不在：復原的內容仍保留原路徑，存檔時會重新建立
+    }
+  }
+  loadIntoEditor(draft.text, draft.path, draft.lineEnding, draft.bom);
+  doc.savedText = onDisk;
+  updateTitle();
+  setStatus("已復原未儲存的內容");
+  return true;
 }
 
 async function refreshAnalysis() {
   const seq = ++analyzeSeq;
-  const result = await backend.analyze(currentText(), settings.syntax);
+  const previewVisible = !els.workspace.classList.contains("hide-preview");
+  const result = await backend.analyze(currentText(), settings.syntax, previewVisible);
   if (seq !== analyzeSeq) return; // 已有更新的請求，丟棄舊結果
 
   // HTML 由 Rust 核心產生，原始 HTML 與危險連結已在核心跳脫。
@@ -212,7 +324,9 @@ function goToLine(lineNumber: number) {
 }
 
 function togglePane(pane: "preview" | "sidebar") {
-  els.workspace.classList.toggle(`hide-${pane}`);
+  const hidden = els.workspace.classList.toggle(`hide-${pane}`);
+  // 預覽關著的時候沒有產生 HTML，打開時補一次
+  if (pane === "preview" && !hidden) void refreshAnalysis();
 }
 
 // ---- 檔案操作 ------------------------------------------------------------
@@ -244,6 +358,7 @@ function loadIntoEditor(
 
 async function newFile() {
   if (!(await confirmDiscard())) return;
+  await dropDraft();
   loadIntoEditor("", null, "lf", false);
   setStatus("");
 }
@@ -251,6 +366,7 @@ async function newFile() {
 async function openPath(path: string) {
   try {
     const opened = await backend.openDocument(path);
+    await dropDraft();
     loadIntoEditor(opened.text, opened.path, opened.lineEnding, opened.bom);
     setStatus("");
   } catch (err) {
@@ -415,7 +531,7 @@ els.sidebar.querySelector(".tabs")!.addEventListener("click", (event) => {
   else if (button?.dataset.action === "refreshFiles") void fileTree.refresh();
 });
 
-async function writeTo(path: string): Promise<boolean> {
+async function writeTo(path: string, options: { quiet?: boolean } = {}): Promise<boolean> {
   const text = currentText();
   try {
     await backend.saveDocument(path, {
@@ -424,7 +540,9 @@ async function writeTo(path: string): Promise<boolean> {
       bom: doc.bom,
     });
   } catch (err) {
-    await message(String(err), { title: "無法儲存檔案", kind: "error" });
+    // 自動儲存失敗只在狀態列提示，不跳對話框打斷輸入
+    if (options.quiet) setStatus(`自動儲存失敗：${err}`);
+    else await message(String(err), { title: "無法儲存檔案", kind: "error" });
     return false;
   }
   if (doc.path !== path) {
@@ -436,6 +554,8 @@ async function writeTo(path: string): Promise<boolean> {
   doc.savedText = text;
   updateTitle();
   setStatus(`已儲存 ${new Date().toLocaleTimeString()}`);
+  // 存檔期間若又有新的輸入，草稿留著，由下一輪處理
+  if (!isDirty()) await dropDraft();
   return true;
 }
 
@@ -471,12 +591,130 @@ function applyAppearance() {
   userStyle.textContent = settings.customCss;
 }
 
+const autoSaveBox = $<HTMLInputElement>("setting-autosave");
+const keyList = $("setting-keys");
+/** 正在等使用者按下新按鍵的指令代號。 */
+let capturing: string | null = null;
+
+function renderKeyList(notice?: { id: string; text: string }) {
+  const commands = appCommands();
+  const keys = effectiveKeys(commands, settings.keys);
+  keyList.replaceChildren(
+    ...commands.map((command) => {
+      const row = document.createElement("div");
+      row.className = "key-row";
+      row.dataset.id = command.id;
+
+      const label = document.createElement("span");
+      label.textContent = command.label;
+
+      const key = document.createElement("button");
+      key.type = "button";
+      key.className = "key-button";
+      key.dataset.keyAction = "capture";
+      key.textContent =
+        capturing === command.id
+          ? "請按下組合鍵…（Esc 取消，Backspace 清除）"
+          : formatKey(keys.get(command.id) ?? "", isMac);
+      key.classList.toggle("capturing", capturing === command.id);
+
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "key-reset";
+      reset.dataset.keyAction = "reset";
+      reset.textContent = "還原";
+      reset.title = `還原成預設值：${formatKey(command.defaultKey, isMac)}`;
+      reset.hidden = !(command.id in settings.keys);
+
+      row.append(label, key, reset);
+      if (notice?.id === command.id) {
+        const warn = document.createElement("div");
+        warn.className = "key-notice";
+        warn.textContent = notice.text;
+        row.append(warn);
+      }
+      return row;
+    }),
+  );
+}
+
+function applyKey(id: string, key: string) {
+  settings.keys = withKey(appCommands(), settings.keys, id, key);
+  saveSettings(settings);
+  setKeys(view, keyBindings());
+}
+
+keyList.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>("[data-key-action]");
+  const id = button?.closest<HTMLElement>(".key-row")?.dataset.id;
+  if (!button || !id) return;
+  if (button.dataset.keyAction === "reset") {
+    const command = appCommands().find((c) => c.id === id)!;
+    const conflict = findConflict(appCommands(), settings.keys, id, command.defaultKey);
+    if (conflict) {
+      renderKeyList({ id, text: `預設的按鍵已被「${conflict.label}」使用` });
+      return;
+    }
+    delete settings.keys[id];
+    saveSettings(settings);
+    setKeys(view, keyBindings());
+    capturing = null;
+  } else {
+    capturing = capturing === id ? null : id;
+  }
+  renderKeyList();
+  keyList.querySelector<HTMLElement>(".capturing")?.focus();
+});
+
+// 捕捉階段攔截，否則 Esc 會直接把對話框關掉
+settingsDialog.addEventListener(
+  "keydown",
+  (event) => {
+    if (!capturing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const id = capturing;
+    if (event.key === "Escape") {
+      capturing = null;
+      renderKeyList();
+      return;
+    }
+    if (event.key === "Backspace" || event.key === "Delete") {
+      capturing = null;
+      applyKey(id, "");
+      renderKeyList();
+      return;
+    }
+    const key = keyFromEvent(event, isMac);
+    if (!key) return; // 只按了修飾鍵，繼續等
+    const conflict = findConflict(appCommands(), settings.keys, id, key);
+    capturing = null;
+    if (conflict) {
+      renderKeyList({
+        id,
+        text: `${formatKey(key, isMac)} 已被「${conflict.label}」使用`,
+      });
+      return;
+    }
+    applyKey(id, key);
+    renderKeyList();
+  },
+  true,
+);
+
+settingsDialog.addEventListener("cancel", (event) => {
+  if (capturing) event.preventDefault();
+});
+
 function openSettings() {
   for (const box of syntaxBoxes) {
     box.checked = settings.syntax[box.dataset.syntax as keyof typeof settings.syntax];
   }
   themeSelect.value = settings.theme;
   cssInput.value = settings.customCss;
+  autoSaveBox.checked = settings.autoSave;
+  capturing = null;
+  renderKeyList();
   settingsDialog.showModal();
 }
 
@@ -490,6 +728,9 @@ settingsDialog.addEventListener("change", (event) => {
   } else if (target === cssInput) {
     settings.customCss = cssInput.value;
     applyAppearance();
+  } else if (target === autoSaveBox) {
+    settings.autoSave = autoSaveBox.checked;
+    if (settings.autoSave) scheduleSafetyNet();
   } else {
     const box = target as HTMLInputElement;
     const key = box.dataset.syntax as keyof typeof settings.syntax | undefined;
@@ -535,7 +776,12 @@ document.getElementById("toolbar")!.addEventListener("click", (event) => {
 });
 
 void appWindow.onCloseRequested(async (event) => {
-  if (!(await confirmDiscard())) event.preventDefault();
+  if (!(await confirmDiscard())) {
+    event.preventDefault();
+    return;
+  }
+  // 正常關閉：內容已存檔或使用者選擇放棄，不必留草稿
+  await dropDraft();
 });
 
 applyAppearance();
@@ -554,7 +800,9 @@ void (async () => {
   } else {
     showTab("files");
   }
+  const recovered = await offerRecovery();
   const path = await backend.startupFile();
-  if (path) await openPath(path);
+  // 有復原草稿時以草稿為準，不讓啟動時帶入的檔案蓋掉它
+  if (path && !recovered) await openPath(path);
 })();
 view.focus();

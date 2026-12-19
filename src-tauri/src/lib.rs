@@ -2,8 +2,9 @@
 
 use std::path::PathBuf;
 
-use marklight_core::{Document, Entry, Heading, SyntaxOptions, WordCount};
+use marklight_core::{Document, Draft, Entry, Heading, SyntaxOptions, WordCount};
 use serde::Serialize;
+use tauri::Manager;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,12 +102,37 @@ fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.print().map_err(|e| e.to_string())
 }
 
-/// 一次回傳預覽 HTML、大綱與字數，減少介面與核心之間的往返。
+/// 草稿放在應用程式自己的資料夾。
+fn draft_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-async fn analyze(text: String, syntax: Option<SyntaxOptions>) -> Analysis {
+async fn write_draft(app: tauri::AppHandle, draft: Draft) -> Result<(), String> {
+    marklight_core::drafts::write_draft(draft_dir(&app)?, &draft).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn read_draft(app: tauri::AppHandle) -> Result<Option<Draft>, String> {
+    Ok(marklight_core::drafts::read_draft(draft_dir(&app)?))
+}
+
+#[tauri::command]
+async fn clear_draft(app: tauri::AppHandle) -> Result<(), String> {
+    marklight_core::drafts::clear_draft(draft_dir(&app)?).map_err(|e| e.to_string())
+}
+
+/// 一次回傳預覽 HTML、大綱與字數，減少介面與核心之間的往返。
+/// 預覽窗格沒開時 `preview` 為 false，省下轉 HTML 與傳輸的成本。
+#[tauri::command]
+async fn analyze(text: String, syntax: Option<SyntaxOptions>, preview: Option<bool>) -> Analysis {
     let syntax = syntax.unwrap_or_default();
     Analysis {
-        html: marklight_core::render_html(&text, &syntax),
+        html: if preview.unwrap_or(true) {
+            marklight_core::render_html(&text, &syntax)
+        } else {
+            String::new()
+        },
         outline: marklight_core::outline(&text),
         word_count: marklight_core::word_count(&text),
     }
@@ -134,6 +160,9 @@ pub fn run() {
             save_image,
             import_image,
             print_window,
+            write_draft,
+            read_draft,
+            clear_draft,
             analyze,
             startup_file
         ])

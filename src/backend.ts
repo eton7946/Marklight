@@ -38,8 +38,9 @@ export interface SyntaxOptions {
   alerts?: boolean;
 }
 
-export const analyze = (text: string, syntax: SyntaxOptions = {}) =>
-  invoke<Analysis>("analyze", { text, syntax });
+/** `preview` 為 false 時核心不產生 HTML，只回大綱與字數。 */
+export const analyze = (text: string, syntax: SyntaxOptions = {}, preview = true) =>
+  invoke<Analysis>("analyze", { text, syntax, preview });
 
 export const startupFile = () => invoke<string | null>("startup_file");
 
@@ -66,3 +67,14 @@ export const importImage = (source: string, dir: string) =>
   invoke<string>("import_image", { source, dir });
 
 export const printWindow = () => invoke<void>("print_window");
+
+/** 當機復原用的草稿。 */
+export interface Draft extends DocumentData {
+  path: string | null;
+  /** 寫入時間（Unix 毫秒）。 */
+  savedAt: number;
+}
+
+export const writeDraft = (draft: Draft) => invoke<void>("write_draft", { draft });
+export const readDraft = () => invoke<Draft | null>("read_draft");
+export const clearDraft = () => invoke<void>("clear_draft");

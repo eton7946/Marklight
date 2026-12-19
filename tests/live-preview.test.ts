@@ -342,8 +342,8 @@ describe("公式、螢光標記、表格", () => {
     const widget = iter.value!.spec.widget as { entries: unknown[] };
     expect(state.sliceDoc(iter.from, iter.to)).toBe("[TOC]");
     expect(widget.entries).toEqual([
-      { level: 1, text: "甲 粗", from: 7 },
-      { level: 2, text: "乙 code", from: 18 },
+      { level: 1, text: "甲 粗" },
+      { level: 2, text: "乙 code" },
     ]);
     expect(blocks("[toc]¦\n\n# 甲")).toEqual([]);
     expect(blocks("文字 [toc] 文字\n\n# 甲")).toEqual([]);
@@ -367,6 +367,13 @@ describe("註腳與提示區塊", () => {
 
   it("游標碰到註腳參照時顯示原始碼", () => {
     expect(summarize("內文[^1|]。\n\n[^1]: 說明").widgets).toEqual([]);
+  });
+
+  it("同一個標籤重複定義時以第一個為準，文件改變後索引跟著更新", () => {
+    const state = stateOf("x[^a]\n\n[^a]: 第一個\n[^a]: 第二個");
+    expect(footnoteDefinition(state, "a")?.text).toBe("第一個");
+    const next = state.update({ changes: { from: 7, to: 17, insert: "" } }).state;
+    expect(footnoteDefinition(next, "a")?.text).toBe("第二個");
   });
 
   it("找得到註腳定義的內容", () => {

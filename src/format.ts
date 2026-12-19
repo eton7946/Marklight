@@ -6,7 +6,6 @@ import {
   EditorSelection,
   type StateCommand,
 } from "@codemirror/state";
-import type { KeyBinding } from "@codemirror/view";
 
 /** 用 `marker` 包住選取範圍；已經包住就拿掉。沒有選取時插入一對標記並把游標放中間。 */
 export function toggleWrap(marker: string): StateCommand {
@@ -82,13 +81,22 @@ export function setHeading(level: number): StateCommand {
   };
 }
 
-export const formatKeymap: KeyBinding[] = [
-  { key: "Mod-b", run: toggleWrap("**") },
-  { key: "Mod-i", run: toggleWrap("*") },
-  { key: "Mod-Shift-`", run: toggleWrap("`") },
-  { key: "Alt-Shift-5", run: toggleWrap("~~") },
-  ...[0, 1, 2, 3, 4, 5, 6].map((level) => ({
-    key: `Mod-${level}`,
+/** 格式化指令與預設快捷鍵（對照 Typora）。實際按鍵可在偏好設定更改。 */
+export const formatCommands: {
+  id: string;
+  label: string;
+  defaultKey: string;
+  run: StateCommand;
+}[] = [
+  { id: "bold", label: "粗體", defaultKey: "Mod-b", run: toggleWrap("**") },
+  { id: "italic", label: "斜體", defaultKey: "Mod-i", run: toggleWrap("*") },
+  { id: "inlineCode", label: "行內程式碼", defaultKey: "Mod-Shift-`", run: toggleWrap("`") },
+  { id: "strikethrough", label: "刪除線", defaultKey: "Alt-Shift-5", run: toggleWrap("~~") },
+  ...[1, 2, 3, 4, 5, 6].map((level) => ({
+    id: `heading${level}`,
+    label: `標題 ${level}`,
+    defaultKey: `Mod-${level}`,
     run: setHeading(level),
   })),
+  { id: "paragraph", label: "還原成段落", defaultKey: "Mod-0", run: setHeading(0) },
 ];
