@@ -7,46 +7,48 @@ import {
   type StateCommand,
 } from "@codemirror/state";
 
-/** 用 `marker` 包住選取範圍；已經包住就拿掉。沒有選取時插入一對標記並把游標放中間。 */
-export function toggleWrap(marker: string): StateCommand {
-  const len = marker.length;
+/**
+ * 用一對標記包住選取範圍；已經包住就拿掉。沒有選取時插入一對標記並把游標放中間。
+ * 前後標記相同時（`**`）只給一個；不同時（`<u>` 與 `</u>`）兩個都給。
+ */
+export function toggleWrap(open: string, close = open): StateCommand {
   return ({ state, dispatch }) => {
     const tr = state.changeByRange((range) => {
       const { from, to } = range;
-      const before = state.sliceDoc(from - len, from);
-      const after = state.sliceDoc(to, to + len);
+      const before = state.sliceDoc(from - open.length, from);
+      const after = state.sliceDoc(to, to + close.length);
       const inner = state.sliceDoc(from, to);
 
       // 標記在選取範圍外側：**|文字|**
-      if (before === marker && after === marker) {
+      if (before === open && after === close) {
         return {
           changes: [
-            { from: from - len, to: from },
-            { from: to, to: to + len },
+            { from: from - open.length, to: from },
+            { from: to, to: to + close.length },
           ],
-          range: EditorSelection.range(from - len, to - len),
+          range: EditorSelection.range(from - open.length, to - open.length),
         };
       }
       // 標記在選取範圍內側：|**文字**|
       if (
-        inner.length >= len * 2 &&
-        inner.startsWith(marker) &&
-        inner.endsWith(marker)
+        inner.length >= open.length + close.length &&
+        inner.startsWith(open) &&
+        inner.endsWith(close)
       ) {
         return {
           changes: [
-            { from, to: from + len },
-            { from: to - len, to },
+            { from, to: from + open.length },
+            { from: to - close.length, to },
           ],
-          range: EditorSelection.range(from, to - len * 2),
+          range: EditorSelection.range(from, to - open.length - close.length),
         };
       }
       return {
         changes: [
-          { from, insert: marker },
-          { from: to, insert: marker },
+          { from, insert: open },
+          { from: to, insert: close },
         ],
-        range: EditorSelection.range(from + len, to + len),
+        range: EditorSelection.range(from + open.length, to + open.length),
       };
     });
     dispatch(state.update(tr, { scrollIntoView: true, userEvent: "input" }));
@@ -92,6 +94,7 @@ export const formatCommands: {
   { id: "italic", label: "斜體", defaultKey: "Mod-i", run: toggleWrap("*") },
   { id: "inlineCode", label: "行內程式碼", defaultKey: "Mod-Shift-`", run: toggleWrap("`") },
   { id: "strikethrough", label: "刪除線", defaultKey: "Alt-Shift-5", run: toggleWrap("~~") },
+  { id: "underline", label: "底線", defaultKey: "Mod-u", run: toggleWrap("<u>", "</u>") },
   ...[1, 2, 3, 4, 5, 6].map((level) => ({
     id: `heading${level}`,
     label: `標題 ${level}`,

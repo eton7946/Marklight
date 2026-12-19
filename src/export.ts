@@ -90,7 +90,7 @@ export async function prepareExportBody(
   options: ExportOptions = {},
 ): Promise<HTMLElement> {
   const root = document.createElement("div");
-  // 來源是 Rust 核心的輸出，原始 HTML 與危險連結已在核心跳脫
+  // 來源是 Rust 核心的輸出，文件裡的原始 HTML 已在核心經過白名單消毒
   root.innerHTML = coreHtml;
 
   for (const el of root.querySelectorAll<HTMLElement>("[data-math-style]")) {
@@ -164,6 +164,11 @@ export async function stagePrint(body: HTMLElement): Promise<void> {
     style.textContent = `@media print {\n${EXPORT_CSS.replace(/\bbody\b/g, "#print-root").replace(/:root \{[^}]*\}/, "")}\n}`;
     document.head.append(style);
     document.body.append(root);
+  }
+  // 列印區域在應用程式的頁面裡：拿掉 id 與 name，避免和介面元素的 id 相同
+  for (const el of body.querySelectorAll("[id], [name]")) {
+    el.removeAttribute("id");
+    el.removeAttribute("name");
   }
   root.replaceChildren(...body.childNodes);
   await Promise.all(

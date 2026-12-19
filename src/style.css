@@ -551,6 +551,88 @@ button[aria-pressed="true"] {
   outline: 2px solid var(--accent);
 }
 
+/* ---- 原始 HTML、front matter ---- */
+
+.ml-html-tag,
+.ml-comment {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--fg-soft);
+}
+
+#editor .ml-live .cm-line.ml-comment {
+  color: var(--fg-soft);
+}
+
+.ml-html-u { text-decoration: underline; }
+.ml-html-small { font-size: 0.8em; }
+.ml-html-big { font-size: 1.2em; }
+.ml-html-abbr { text-decoration: underline dotted; }
+
+.ml-html-kbd {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.1em 0.4em;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--bg-soft);
+}
+
+/*
+ * 渲染出來的 HTML 區塊。contain 把內容關在這個框裡：就算漏掉什麼定位樣式，
+ * 也畫不到編輯器的其他地方。
+ */
+.ml-html-block {
+  contain: layout paint;
+  overflow: auto;
+  padding: 4px 0;
+}
+
+.ml-html-block img,
+.ml-html-block video,
+.ml-html-block iframe {
+  max-width: 100%;
+}
+
+.ml-html-block iframe {
+  border: 1px solid var(--border);
+}
+
+.ml-html-preview {
+  border: 1px dashed var(--border);
+  border-top: 0;
+  background: var(--bg-soft);
+  padding: 8px 14px;
+}
+
+.ml-html-empty::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--fg-soft);
+  font-size: 0.8em;
+  text-align: center;
+  border-top: 1px dashed var(--border);
+  padding-top: 2px;
+}
+
+#editor .ml-live .cm-line.ml-html-source,
+#editor .ml-live .cm-line.ml-frontmatter {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background: var(--code-bg);
+  padding: 0 14px;
+}
+
+#editor .ml-live .cm-line.ml-frontmatter {
+  color: var(--fg-soft);
+}
+
+#editor .ml-live .cm-line.ml-frontmatter-mark {
+  font-size: 0.7em;
+  opacity: 0.6;
+}
+
 /* ---- 公式 ---- */
 
 .ml-math {

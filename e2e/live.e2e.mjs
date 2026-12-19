@@ -27,17 +27,54 @@ page.on("pageerror", (e) => errors.push(String(e)));
 
 // 假的 Tauri 後端：只提供介面啟動需要的指令
 await page.addInitScript(({ text, coreHtml }) => {
+  // 這段也會在文件內嵌的 iframe 裡執行；假後端只裝在最上層頁面
+  if (window.top !== window) return;
   if (!localStorage.getItem("marklight.settings")) {
     localStorage.setItem(
       "marklight.settings",
       JSON.stringify({ syntax: { inlineMath: true, highlight: true, alerts: true } }),
     );
   }
+  const dot =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const htmlDoc = [
+    "---",
+    "title: 網頁語法測試",
+    "tags: [a, b]",
+    "---",
+    "",
+    "# 內文",
+    "",
+    '這是<u>底線</u>、<span style="color: red; position: fixed">紅字</span>，第一行<br>第二行。',
+    "",
+    `行內圖 <img src="${dot}" width="120" alt="點"> 結束`,
+    "",
+    '<div align="center">',
+    '  <b>置中粗體</b> <a href="https://example.com/doc">外部連結</a>',
+    "</div>",
+    "",
+    "<details>",
+    "<summary>展開看更多</summary>",
+    "藏起來的內容",
+    "</details>",
+    "",
+    '<img src="x" onerror="window.__pwned = 1">',
+    "",
+    "<script>window.__pwned = 2</script>",
+    "",
+    '<div style="page-break-after: always"></div>',
+    "",
+    '<iframe src="https://example.invalid/embed" width="300" height="100" sandbox="allow-top-navigation"></iframe>',
+    "",
+    "結尾 <!-- 行內註解 --> 文字",
+    "",
+  ].join("\n");
   const tree = {
     "/notes": [
       { name: "子資料夾", path: "/notes/子資料夾", isDir: true },
       { name: "other.md", path: "/notes/other.md", isDir: false },
       { name: "sample.md", path: "/notes/sample.md", isDir: false },
+      { name: "網頁語法.md", path: "/notes/網頁語法.md", isDir: false },
     ],
     "/notes/子資料夾": [{ name: "深.md", path: "/notes/子資料夾/深.md", isDir: false }],
   };
@@ -68,7 +105,9 @@ await page.addInitScript(({ text, coreHtml }) => {
             path: args.path,
             text: args.path.endsWith("sample.md")
               ? text
-              : "# 另一份文件\n\n內容，[回到範例](./sample.md)。\n\n第二段\n\n- 甲\n- 乙\n\n第三段\n",
+              : args.path.endsWith("網頁語法.md")
+                ? htmlDoc
+                : "# 另一份文件\n\n內容，[回到範例](./sample.md)。\n\n第二段\n\n- 甲\n- 乙\n\n第三段\n",
             lineEnding: "lf",
             bom: false,
           };
@@ -446,6 +485,7 @@ try {
     "子資料夾",
     "other.md",
     "sample.md",
+    "網頁語法.md",
   ]);
   await page.locator(".tree-dir").click();
   await page.waitForSelector(".tree-file >> text=深.md");
@@ -632,6 +672,97 @@ try {
   const pages = (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length;
   assert.ok(pages >= 2, `長文件會分頁，不會被裁成一頁（${pages} 頁）`);
   await page.emulateMedia({ media: "screen" });
+
+  // ---- 原始 HTML 與 front matter ----
+  await page.locator(".tree-file", { hasText: "網頁語法.md" }).click();
+  await page.waitForFunction(() =>
+    document.querySelector(".cm-content")?.innerText.includes("網頁語法測試"),
+  );
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator(".cm-line.ml-frontmatter").count(), 4, "front matter 整塊套樣式");
+  assert.equal(await page.locator(".cm-line.ml-heading").count(), 1, "front matter 不會被當成標題");
+
+  assert.equal(await page.locator(".ml-html-u").innerText(), "底線");
+  assert.equal(await visible("<u>"), false, "行內標籤藏起來");
+  assert.equal(
+    await page.locator(".ml-html-span").getAttribute("style"),
+    "color: red;",
+    "行內樣式只留安全的屬性",
+  );
+  assert.equal(await page.locator(".ml-html-br").count(), 1, "<br> 換成換行");
+  const lineBox = (text) =>
+    page.locator(".cm-line", { hasText: text }).first().evaluate((el) => el.getBoundingClientRect().height);
+  assert.ok((await lineBox("第二行")) > (await lineBox("結尾")) * 1.6, "有 <br> 的那一行變成兩行高");
+  assert.equal(
+    await page.locator(".cm-line .ml-image").evaluate((img) => img.style.width),
+    "120px",
+    "<img> 的寬度生效",
+  );
+  assert.equal(await page.locator(".ml-comment").innerText(), "<!-- 行內註解 -->");
+
+  // 整塊的 HTML
+  assert.equal(await page.locator(".ml-html-block b").innerText(), "置中粗體");
+  await page.locator(".ml-html-block a").click();
+  assert.equal(
+    (await page.evaluate(() => window.__opened)).at(-1),
+    "https://example.com/doc",
+    "區塊裡的連結交給系統瀏覽器",
+  );
+  assert.ok(page.url().startsWith("http://localhost:4173"), "頁面沒有被連結帶走");
+
+  const details = page.locator(".ml-html-block details");
+  assert.equal(await details.evaluate((el) => el.open), false);
+  await details.locator("summary").click();
+  assert.equal(await details.evaluate((el) => el.open), true, "details 可以直接展開");
+  assert.equal(await visible("<details>"), false, "展開不會切到原始碼");
+
+  // 惡意內容：事件處理器與指令碼都不會執行
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.__pwned), undefined, "文件裡的指令碼沒有執行");
+  assert.equal(await page.locator(".cm-content script").count(), 0);
+  assert.equal(await page.locator(".cm-content [onerror]").count(), 0);
+  assert.equal(await page.locator(".cm-content form, .cm-content style").count(), 0);
+
+  assert.equal(
+    await page.locator(".ml-html-empty").first().getAttribute("data-label"),
+    "HTML（沒有可顯示的內容）",
+    "被清空的指令碼區塊有記號可以點",
+  );
+  assert.equal(await page.locator('.ml-html-empty[data-label="分頁符號"]').count(), 1);
+  const frame = page.locator(".ml-html-block iframe");
+  assert.equal(
+    await frame.getAttribute("sandbox"),
+    "allow-scripts allow-same-origin allow-popups allow-presentation",
+    "iframe 強制換成固定的沙箱設定",
+  );
+  await shot("12-raw-html");
+
+  // 點區塊空白處進入編輯：顯示原始碼，下方附預覽
+  await page.locator(".ml-html-block b").click();
+  assert.equal(await visible('<div align="center">'), true);
+  assert.equal(await page.locator(".ml-html-preview b").count(), 1);
+
+  // Ctrl+U 底線
+  await page.locator(".cm-line.ml-heading").click();
+  await page.keyboard.press("End");
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Control+u");
+  assert.ok((await save()).includes("# <u>內文</u>"), "Ctrl+U 加上底線");
+  await clickText("結尾");
+  assert.equal(await page.locator(".ml-heading .ml-html-u").innerText(), "內文");
+
+  // 開著預覽時，標題的錨點不會和介面元素的 id 相衝
+  await page.evaluate(() => (window.__useCoreHtml = true));
+  await page.locator('[data-action="togglePreview"]').click();
+  await page.waitForFunction(() => document.querySelector("#preview h2"));
+  assert.equal(await page.locator("#preview [id]").count(), 0, "預覽裡的元素不帶 id");
+  await page.locator('[data-action="togglePreview"]').click();
+  await page.evaluate(() => (window.__useCoreHtml = false));
+
+  await page.locator(".tree-file", { hasText: "other.md" }).click();
+  await page.waitForFunction(() =>
+    document.querySelector(".cm-content")?.innerText.includes("另一份文件"),
+  );
 
   // ---- 階段 6：草稿、自動儲存 ----
   await clickText("第二段");

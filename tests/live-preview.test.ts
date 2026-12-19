@@ -349,6 +349,23 @@ describe("公式、螢光標記、表格", () => {
     expect(blocks("文字 [toc] 文字\n\n# 甲")).toEqual([]);
   });
 
+  it("整塊的 HTML 換成渲染結果，游標在裡面時顯示原始碼加預覽", () => {
+    const src = '<div align="center">\n  <b>置中</b>\n</div>';
+    expect(blocks(src + "\n\n後")).toEqual(["HtmlBlockWidget:" + src]);
+    expect(blocks('<div align="center">\n  <b>置¦中</b>\n</div>')).toEqual([
+      "ml-html-source@1",
+      "ml-html-source@2",
+      "ml-html-source@3",
+      "HtmlBlockWidget(預覽):",
+    ]);
+    // 換成渲染結果的區塊，行內規則不再處理
+    expect(summarize(src + "\n\n後", true, "¦").marks).toEqual({});
+  });
+
+  it("front matter 與註解區塊裡的東西不會被當成表格或公式", () => {
+    expect(blocks("---\na: |\n  | x |\n  |---|\n---\n\n<!--\n$$\nx\n$$\n-->")).toEqual([]);
+  });
+
   it("程式碼區塊裡的表格語法不處理", () => {
     expect(blocks("```\n| a |\n|---|\n```")).toEqual([]);
   });
@@ -412,6 +429,84 @@ describe("註腳與提示區塊", () => {
       if (iter.value.spec.class) classes.push(iter.value.spec.class);
     }
     expect(classes).toEqual(["ml-quote", "ml-quote"]);
+  });
+});
+
+describe("行內 HTML", () => {
+  it("成對的排版標籤：樣式套在文字上，標籤藏起來", () => {
+    const s = summarize("這是<u>底線</u>與 H<sub>2</sub>O，按 <kbd>Ctrl</kbd>");
+    expect(s.marks["ml-html-u"]).toEqual(["底線"]);
+    expect(s.marks["ml-sub"]).toEqual(["2"]);
+    expect(s.marks["ml-html-kbd"]).toEqual(["Ctrl"]);
+    expect(s.hidden).toEqual(["<u>", "</u>", "<sub>", "</sub>", "<kbd>", "</kbd>"]);
+  });
+
+  it("游標在範圍內時顯示標籤（淡化），樣式保留", () => {
+    const s = summarize("這是<u>底|線</u>文字");
+    expect(s.hidden).toEqual([]);
+    expect(s.marks["ml-html-u"]).toEqual(["底線"]);
+    expect(s.marks["ml-html-tag"]).toEqual(["<u>", "</u>"]);
+  });
+
+  it("標籤裡的 Markdown 照常渲染", () => {
+    const s = summarize("<u>底線加**粗體**</u> 後");
+    expect(s.marks["ml-html-u"]).toEqual(["底線加**粗體**"]);
+    expect(s.marks["ml-strong"]).toEqual(["**粗體**"]);
+  });
+
+  it("同名的巢狀標籤正確配對", () => {
+    const s = summarize("<span>外<span>內</span>外</span> 後");
+    expect(s.marks["ml-html-span"]).toEqual(["外<span>內</span>外", "內"]);
+  });
+
+  it("style 屬性經過過濾後套用", () => {
+    const state = stateOf('<span style="color: red; position: fixed">紅字</span> 後');
+    const styles: string[] = [];
+    for (const iter = buildDecorations(state).iter(); iter.value; iter.next()) {
+      const attrs = (iter.value.spec as { attributes?: { style?: string } }).attributes;
+      if (attrs?.style) styles.push(attrs.style);
+    }
+    expect(styles).toEqual(["color: red"]);
+  });
+
+  it("沒有結束標籤、不認得的標籤、落單的結束標籤：只淡化，不隱藏", () => {
+    const s = summarize("<u>沒關 <custom-tag>x</custom-tag> </b> 後");
+    expect(s.hidden).toEqual([]);
+    expect(s.marks["ml-html-tag"]).toEqual(["<u>", "<custom-tag>", "</custom-tag>", "</b>"]);
+  });
+
+  it("<br> 換成換行，<img> 換成圖片並帶尺寸", () => {
+    const s = summarize('第一行<br>第二行 <img src="img/a.png" width="200" alt="圖"> 後');
+    expect(s.widgets).toEqual(["BreakWidget:<br>", "ImageWidget:asset:///home/eton/notes/img/a.png"]);
+    const state = stateOf('<img src="https://x/y.png" width="50%" height="10em;position:fixed"> 後');
+    const widget = buildDecorations(state).iter().value!.spec.widget as {
+      width: string | null;
+      height: string | null;
+    };
+    expect(widget.width).toBe("50%");
+    expect(widget.height).toBeNull();
+  });
+
+  it("註解淡化顯示", () => {
+    expect(summarize("文字 <!-- 註解 --> 文字").marks["ml-comment"]).toEqual(["<!-- 註解 -->"]);
+    expect(summarize("<!--\n整塊註解\n-->\n\n後").lines[2]).toBe("ml-comment");
+  });
+
+  it("程式碼裡的標籤不處理", () => {
+    const s = summarize("`<u>x</u>`\n\n```\n<u>x</u>\n```");
+    expect(s.marks["ml-html-u"]).toBeUndefined();
+    expect(s.hidden).toEqual(["`", "`"]);
+  });
+});
+
+describe("front matter", () => {
+  it("整塊套樣式，內容不渲染", () => {
+    const s = summarize("---\ntitle: **不是粗體**\n---\n\n# 標題");
+    expect(s.lines[1]).toBe("ml-frontmatter ml-frontmatter-mark");
+    expect(s.lines[2]).toBe("ml-frontmatter");
+    expect(s.lines[3]).toBe("ml-frontmatter ml-frontmatter-mark");
+    expect(s.marks["ml-strong"]).toBeUndefined();
+    expect(s.lines[5]).toBe("ml-heading ml-h1");
   });
 });
 

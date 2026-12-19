@@ -12,6 +12,47 @@ const BRACKET_OPEN = 91;
 const CARET = 94;
 
 /**
+ * YAML front matter：文件最開頭、用 `---` 包起來的中繼資料。
+ * 只在第一行成立；內容不當成 Markdown 解析，否則會被看成分隔線或標題。
+ */
+export const frontMatter: MarkdownConfig = {
+  defineNodes: [
+    { name: "FrontMatter", block: true },
+    { name: "FrontMatterMark", style: t.processingInstruction },
+  ],
+  parseBlock: [
+    {
+      name: "FrontMatter",
+      before: "HorizontalRule",
+      parse(cx, line) {
+        if (cx.lineStart !== 0 || !/^---\s*$/.test(line.text)) return false;
+
+        // 先確認後面真的有結尾的 ---，再開始吃行；否則文件開頭單純的分隔線
+        // 會被誤判。解析器沒有公開「往後看多行」的介面，這裡直接讀輸入內容
+        // （input 是內部欄位），只看前 64 KB，front matter 不會比這更長。
+        const input = (cx as unknown as { input?: { length: number; read(from: number, to: number): string } }).input;
+        if (!input) return false;
+        const head = input.read(0, Math.min(input.length, 65536));
+        if (!/^---[ \t]*\n(?:.*\n)*?(?:---|\.\.\.)[ \t]*(?:\n|$)/.test(head)) return false;
+
+        const marks = [cx.elt("FrontMatterMark", 0, 3)];
+        let to = line.text.length;
+        while (cx.nextLine()) {
+          to = cx.lineStart + line.text.length;
+          if (/^(---|\.\.\.)\s*$/.test(line.text)) {
+            marks.push(cx.elt("FrontMatterMark", cx.lineStart, cx.lineStart + 3));
+            cx.nextLine();
+            break;
+          }
+        }
+        cx.addElement(cx.elt("FrontMatter", 0, to, marks));
+        return true;
+      },
+    },
+  ],
+};
+
+/**
  * 區塊公式：
  *
  *     $$
@@ -198,6 +239,7 @@ export const syntaxFacet = Facet.define<SyntaxSettings, SyntaxSettings>({
 
 export function markdownExtensions(settings: Pick<SyntaxSettings, "inlineMath" | "highlight">): MarkdownConfig[] {
   return [
+    frontMatter,
     blockMath,
     footnote,
     ...(settings.inlineMath ? [inlineMath] : []),
