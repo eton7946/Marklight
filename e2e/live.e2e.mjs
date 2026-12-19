@@ -14,12 +14,16 @@ const browser = await chromium.launch({
   channel: process.env.E2E_CHANNEL ?? "chrome",
   args: ["--no-sandbox"],
 });
-const page = await browser.newPage({ viewport: { width: 1100, height: 1500 } });
+const page = await browser.newPage({ viewport: { width: 1100, height: 1900 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 
 // 假的 Tauri 後端：只提供介面啟動需要的指令
 await page.addInitScript((text) => {
+  localStorage.setItem(
+    "marklight.settings",
+    JSON.stringify({ syntax: { inlineMath: true, highlight: true } }),
+  );
   window.__saved = null;
   window.__opened = [];
   window.__TAURI_INTERNALS__ = {
@@ -212,6 +216,119 @@ try {
   await clickText("有序一");
   assert.equal(await visible("**第一項**"), false);
   assert.equal(await save(), formatted, "切換模式不應改動內容");
+
+  // ---- 階段 3：公式 ----
+  await clickText("有序一");
+  assert.equal(await page.locator(".ml-math .katex").count(), 1, "行內公式已排版");
+  assert.equal(await page.locator(".ml-math-block .katex").count(), 1, "公式區塊已排版");
+  assert.equal(await visible("$E=mc^2$"), false);
+  assert.equal(await page.locator(".ml-mark", { hasText: "螢光標記" }).count(), 1);
+  await shot("06-math-and-table");
+  await page.locator(".ml-math-block").click();
+  assert.equal(await visible("\\int_0^1"), true, "點公式區塊後顯示原始碼");
+  assert.equal(await page.locator(".ml-math-preview .katex").count(), 1, "編輯時下方有預覽");
+  await page.keyboard.type(" + C");
+  assert.ok((await save()).includes("\\frac{1}{3} + C\n$$"), "公式內容可編輯");
+  await shot("07-math-editing");
+  await clickText("有序一");
+
+  // ---- 階段 3：表格 ----
+  const cell = (r, c) => page.locator(`.ml-table-grid [data-row="${r}"][data-col="${c}"]`);
+  const focused = () =>
+    page.evaluate(() => {
+      const el = document.activeElement;
+      return el?.dataset.row ? `${el.dataset.row},${el.dataset.col}` : "editor";
+    });
+  assert.equal(await page.locator(".ml-table-grid").count(), 1, "表格換成真正的表格");
+  assert.equal(await cell(0, 0).innerText(), "欄位");
+
+  // 在儲存格輸入，原始碼跟著更新並重新對齊
+  await cell(1, 0).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("pple");
+  assert.ok((await save()).includes("| apple | b    |"), "儲存格輸入會寫回 Markdown 並對齊");
+  assert.equal(await focused(), "1,0", "存檔後焦點仍在儲存格");
+
+  // 儲存格內的輸入法組字
+  await compose(["ㄆ", "ㄆㄧ", "ㄆㄧㄥ", "蘋", "蘋ㄍ", "蘋ㄍㄨ", "蘋ㄍㄨㄛ", "蘋果"], "蘋果");
+  assert.equal(await cell(1, 0).innerText(), "apple蘋果", "儲存格內組字不吃字");
+  assert.ok((await save()).includes("| apple蘋果 | b    |"));
+
+  // Tab 移動；最後一格按 Tab 會新增一列
+  await page.keyboard.press("Tab");
+  assert.equal(await focused(), "1,1");
+  await page.keyboard.press("Tab");
+  assert.equal(await focused(), "2,0", "最後一格按 Tab 新增一列");
+  await page.keyboard.type("第二列");
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await focused(), "1,1");
+
+  // 工具列：加欄、對齊、刪列
+  await page.locator('.ml-table-toolbar [data-action="col-right"]').dispatchEvent("mousedown");
+  assert.equal(await focused(), "1,2", "新增的欄取得焦點");
+  await page.keyboard.type("x|y");
+  await page.locator('.ml-table-toolbar [data-action="align-right"]').dispatchEvent("mousedown");
+  let text = await save();
+  assert.ok(text.includes("| 欄位      | 說明 |      |"), `表頭多一欄：\n${text.match(/\| 欄位.*\n.*\n.*\n.*/)?.[0]}`);
+  assert.ok(text.includes("| --------- | ---- | ---: |"), "第三欄靠右");
+  assert.ok(text.includes("| apple蘋果 | b    | x\\|y |"), "儲存格裡的 | 會跳脫");
+  await cell(2, 0).click();
+  await page.locator('.ml-table-toolbar [data-action="row-delete"]').dispatchEvent("mousedown");
+  text = await save();
+  assert.ok(!text.includes("第二列"), "刪除列");
+  await shot("08-table-editing");
+
+  // 復原：焦點在儲存格時 Ctrl+Z 交給編輯器
+  await page.keyboard.press("Control+z");
+  assert.ok((await save()).includes("第二列"), "Ctrl+Z 復原刪除的列");
+  await page.keyboard.press("Control+y");
+
+  // 方向鍵離開與進入表格
+  await cell(1, 0).click();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focused(), "editor", "最後一列按下鍵離開表格");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(), "1,0", "從下方按上鍵進入表格最後一列");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(), "editor", "表頭按上鍵離開表格");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focused(), "0,0", "從上方按下鍵進入表頭");
+
+  // 輸入 | a | b | 後按 Enter 建立表格
+  await page.keyboard.press("Control+End");
+  await clickText("結尾段落");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("| 品名 | 價格 |");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator(".ml-table-grid").count(), 2, "Enter 建立新表格");
+  assert.equal(await focused(), "1,0", "焦點進入第一列資料");
+  await page.keyboard.type("茶");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("$30");
+  text = await save();
+  assert.ok(
+    text.includes("| 品名 | 價格 |\n| ---- | ---- |\n| 茶   | $30  |"),
+    `新表格內容：\n${text.slice(-80)}`,
+  );
+  await page.keyboard.press("Escape");
+  assert.equal(await focused(), "editor", "Esc 離開表格");
+
+  // 刪除表格
+  await page.locator(".ml-table-grid").nth(1).locator("th").first().click();
+  await page.locator(".ml-table-wrap").nth(1).locator('[data-action="table-delete"]').dispatchEvent("mousedown");
+  assert.equal(await page.locator(".ml-table-grid").count(), 1, "刪除表格");
+
+  // 偏好設定：關掉行內公式後回到一般文字
+  await page.locator('[data-action="settings"]').click();
+  await page.locator('[data-syntax="inlineMath"]').uncheck();
+  await page.locator("#settings menu button").click();
+  await clickText("有序一");
+  assert.equal(await page.locator(".ml-math").count(), 0, "關閉行內公式後不再排版");
+  assert.equal(await visible("$E=mc^2$"), true);
+  assert.equal(await page.locator(".ml-math-block").count(), 1, "公式區塊不受影響");
 
   assert.deepEqual(errors, [], "頁面不應有未處理的錯誤");
   console.log("e2e 全部通過");

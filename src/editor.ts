@@ -37,6 +37,7 @@ import {
 } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 
+import { blockPreview } from "./block-preview";
 import { formatKeymap } from "./format";
 import {
   type DocumentContext,
@@ -44,6 +45,8 @@ import {
   linkClick,
   livePreview,
 } from "./live-preview";
+import { type SyntaxSettings, markdownExtensions } from "./markdown-ext";
+import { tableKeymap } from "./table-widget";
 
 export type EditorMode = "live" | "source";
 
@@ -65,6 +68,8 @@ const codeHighlight = HighlightStyle.define([
 const modeExtensions: Record<EditorMode, Extension> = {
   live: [
     livePreview,
+    blockPreview,
+    keymap.of(tableKeymap),
     syntaxHighlighting(codeHighlight),
     EditorView.editorAttributes.of({ class: "ml-live" }),
   ],
@@ -80,11 +85,20 @@ const modeExtensions: Record<EditorMode, Extension> = {
 
 const modeCompartment = new Compartment();
 const contextCompartment = new Compartment();
+const languageCompartment = new Compartment();
+
+const language = (syntax: SyntaxSettings) =>
+  markdown({
+    base: markdownLanguage,
+    codeLanguages: languages,
+    extensions: markdownExtensions(syntax),
+  });
 
 export interface EditorOptions {
   text: string;
   mode: EditorMode;
   context: DocumentContext;
+  syntax: SyntaxSettings;
   /** 應用程式層級的快捷鍵（開檔、存檔等），優先於編輯器內建鍵位。 */
   appKeymap: KeyBinding[];
   onChange: () => void;
@@ -106,10 +120,10 @@ export function createEditorState(options: EditorOptions): EditorState {
       autocompletion(),
       highlightSelectionMatches(),
       EditorView.lineWrapping,
-      markdown({ base: markdownLanguage, codeLanguages: languages }),
       contextCompartment.of(documentContext.of(options.context)),
       linkClick,
       modeCompartment.of(modeExtensions[options.mode]),
+      languageCompartment.of(language(options.syntax)),
       keymap.of([
         ...closeBracketsKeymap,
         ...defaultKeymap,
@@ -136,4 +150,9 @@ export function setDocumentContext(view: EditorView, context: DocumentContext) {
   view.dispatch({
     effects: contextCompartment.reconfigure(documentContext.of(context)),
   });
+}
+
+/** 偏好設定裡的擴充語法開關改變後，換一套解析規則。 */
+export function setSyntaxSettings(view: EditorView, syntax: SyntaxSettings) {
+  view.dispatch({ effects: languageCompartment.reconfigure(language(syntax)) });
 }

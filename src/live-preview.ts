@@ -16,6 +16,7 @@ import {
 } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 
+import { renderMath, texOf } from "./math";
 import { classifyLink, resolveLocalPath, slugify } from "./paths";
 
 /** 編輯器需要的外部資訊與能力，由應用程式注入，測試時可以換成假的。 */
@@ -47,6 +48,7 @@ const inlineStyles: Record<string, { cls: string; mark: string }> = {
   InlineCode: { cls: "ml-code", mark: "CodeMark" },
   Subscript: { cls: "ml-sub", mark: "SubscriptMark" },
   Superscript: { cls: "ml-sup", mark: "SuperscriptMark" },
+  Highlight: { cls: "ml-mark", mark: "HighlightMark" },
 };
 
 class BulletWidget extends WidgetType {
@@ -102,6 +104,22 @@ class CheckboxWidget extends WidgetType {
   }
   ignoreEvent() {
     return false;
+  }
+}
+
+class InlineMathWidget extends WidgetType {
+  constructor(readonly source: string) {
+    super();
+  }
+  eq(other: InlineMathWidget) {
+    return other.source === this.source;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "ml-math";
+    const { tex, display } = texOf(this.source);
+    el.innerHTML = renderMath(tex, display);
+    return el;
   }
 }
 
@@ -241,9 +259,22 @@ export function buildDecorations(
             }
             return;
 
+          // 表格與公式區塊由 block-preview.ts 整塊換成元件
           case "Table":
-            lineClass(from, to, "ml-table");
-            return;
+          case "BlockMath":
+            return false;
+
+          case "InlineMath":
+            if (touches(state, from, to)) {
+              out.push(Decoration.mark({ class: "ml-math-source" }).range(from, to));
+            } else {
+              out.push(
+                Decoration.replace({
+                  widget: new InlineMathWidget(state.sliceDoc(from, to)),
+                }).range(from, to),
+              );
+            }
+            return false;
 
           case "HorizontalRule":
             if (!onSameLines(state, from, to)) {

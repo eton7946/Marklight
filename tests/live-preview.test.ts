@@ -3,12 +3,17 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
+import { buildBlockDecorations } from "../src/block-preview";
+import { markdownExtensions } from "../src/markdown-ext";
+
 import {
   buildDecorations,
   documentContext,
   headingPosition,
   linkTargetAt,
 } from "../src/live-preview";
+
+const syntax = markdownExtensions({ inlineMath: true, highlight: true });
 
 const context = documentContext.of({
   path: "/home/eton/notes/a.md",
@@ -17,11 +22,11 @@ const context = documentContext.of({
 });
 
 /** 用 `|` 標出游標位置建立狀態；沒有 `|` 時游標放在文件結尾之外的新行。 */
-function stateOf(source: string, saved = true): EditorState {
-  let cursor = source.indexOf("|");
+function stateOf(source: string, saved = true, mark = "|"): EditorState {
+  let cursor = source.indexOf(mark);
   let doc = source;
   if (cursor >= 0) {
-    doc = source.slice(0, cursor) + source.slice(cursor + 1);
+    doc = source.slice(0, cursor) + source.slice(cursor + mark.length);
   } else {
     doc = source + "\n\n";
     cursor = doc.length;
@@ -29,7 +34,10 @@ function stateOf(source: string, saved = true): EditorState {
   const state = EditorState.create({
     doc,
     selection: EditorSelection.cursor(cursor),
-    extensions: [markdown({ base: markdownLanguage }), saved ? context : []],
+    extensions: [
+      markdown({ base: markdownLanguage, extensions: syntax }),
+      saved ? context : [],
+    ],
   });
   ensureSyntaxTree(state, state.doc.length, 5000);
   return state;
@@ -42,8 +50,8 @@ interface Summary {
   lines: Record<number, string>;
 }
 
-function summarize(source: string, saved = true): Summary {
-  const state = stateOf(source, saved);
+function summarize(source: string, saved = true, mark = "|"): Summary {
+  const state = stateOf(source, saved, mark);
   const result: Summary = { hidden: [], widgets: [], marks: {}, lines: {} };
   const iter = buildDecorations(state).iter();
   for (; iter.value; iter.next()) {
@@ -240,14 +248,69 @@ describe("區塊", () => {
     expect(s.marks).toEqual({});
     expect(s.hidden).toEqual([]);
   });
+});
 
-  it("表格行使用等寬字", () => {
-    const s = summarize("| a | b |\n|---|---|\n| 1 | 2 |");
-    expect([s.lines[1], s.lines[2], s.lines[3]]).toEqual([
-      "ml-table",
-      "ml-table",
-      "ml-table",
+describe("公式、螢光標記、表格", () => {
+  it("行內公式換成排版後的元件，游標進入時顯示原始碼", () => {
+    expect(summarize("質能 $E=mc^2$ 公式").widgets).toEqual(["InlineMathWidget:$E=mc^2$"]);
+    const active = summarize("質能 $E=|mc^2$ 公式");
+    expect(active.widgets).toEqual([]);
+    expect(active.marks["ml-math-source"]).toEqual(["$E=mc^2$"]);
+  });
+
+  it("螢光標記", () => {
+    const s = summarize("這是==重點==喔");
+    expect(s.marks["ml-mark"]).toEqual(["==重點=="]);
+    expect(s.hidden).toEqual(["==", "=="]);
+  });
+
+  /** 區塊層級的裝飾：回傳「種類:涵蓋的原始碼」。表格本身有 `|`，所以游標改用 `¦` 標示。 */
+  const blocks = (source: string) => {
+    const state = stateOf(source, true, "¦");
+    const found: string[] = [];
+    const iter = buildBlockDecorations(state).iter();
+    for (; iter.value; iter.next()) {
+      const spec = iter.value.spec as { widget?: { preview?: boolean }; class?: string };
+      if (spec.widget) {
+        const kind = spec.widget.constructor.name + (spec.widget.preview ? "(預覽)" : "");
+        found.push(`${kind}:${state.sliceDoc(iter.from, iter.to)}`);
+      } else if (spec.class) {
+        found.push(`${spec.class}@${state.doc.lineAt(iter.from).number}`);
+      }
+    }
+    return found;
+  };
+
+  it("公式區塊整塊換成元件", () => {
+    expect(blocks("前\n\n$$\nx^2\n$$\n\n後")).toEqual(["MathBlockWidget:$$\nx^2\n$$"]);
+  });
+
+  it("游標在公式區塊內時顯示原始碼，下方附預覽", () => {
+    expect(blocks("$$\nx^¦2\n$$\n\n後")).toEqual([
+      "ml-math-source@1",
+      "ml-math-source@2",
+      "ml-math-source@3",
+      "MathBlockWidget(預覽):",
     ]);
+  });
+
+  it("表格整塊換成可編輯的元件，引用前綴一併涵蓋", () => {
+    expect(blocks("| a | b |\n|---|---|\n| 1 | 2 |\n\n後")).toEqual([
+      "TableWidget:| a | b |\n|---|---|\n| 1 | 2 |",
+    ]);
+    expect(blocks("> | a |\n> |---|\n> | 1 |")).toEqual([
+      "TableWidget:> | a |\n> |---|\n> | 1 |",
+    ]);
+  });
+
+  it("行內裝飾不進入表格與公式區塊", () => {
+    const s = summarize("| **a** |\n|---|\n| `1` |\n\n$$\n**x**\n$$", true, "¦");
+    expect(s.marks).toEqual({});
+    expect(s.hidden).toEqual([]);
+  });
+
+  it("程式碼區塊裡的表格語法不處理", () => {
+    expect(blocks("```\n| a |\n|---|\n```")).toEqual([]);
   });
 });
 
@@ -302,7 +365,7 @@ describe("穩健性", () => {
   });
 
   it("空文件與未完成的語法不會出錯", () => {
-    for (const src of ["", "#", "**", "[", "![](", "```", "> ", "- [", "|"]) {
+    for (const src of ["", "#", "**", "[", "![](", "```", "> ", "- [", "$$", "| a |\n|-"]) {
       expect(() => summarize(src)).not.toThrow();
     }
   });

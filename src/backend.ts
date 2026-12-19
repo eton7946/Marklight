@@ -31,6 +31,13 @@ export const openDocument = (path: string) =>
 export const saveDocument = (path: string, document: DocumentData) =>
   invoke<void>("save_document", { path, document });
 
-export const analyze = (text: string) => invoke<Analysis>("analyze", { text });
+/** 對應 Rust 端的 SyntaxOptions；沒給的欄位用核心的預設值。 */
+export interface SyntaxOptions {
+  inlineMath?: boolean;
+  highlight?: boolean;
+}
+
+export const analyze = (text: string, syntax: SyntaxOptions = {}) =>
+  invoke<Analysis>("analyze", { text, syntax });
 
 export const startupFile = () => invoke<string | null>("startup_file");
