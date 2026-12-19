@@ -20,6 +20,7 @@ const context = documentContext.of({
   path: "/home/eton/notes/a.md",
   toAssetUrl: (path) => `asset://${path}`,
   openExternal: () => {},
+  openFile: () => {},
 });
 
 /** 用 `|` 標出游標位置建立狀態；沒有 `|` 時游標放在文件結尾之外的新行。 */

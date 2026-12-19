@@ -20,10 +20,20 @@ page.on("pageerror", (e) => errors.push(String(e)));
 
 // 假的 Tauri 後端：只提供介面啟動需要的指令
 await page.addInitScript((text) => {
-  localStorage.setItem(
-    "marklight.settings",
-    JSON.stringify({ syntax: { inlineMath: true, highlight: true, alerts: true } }),
-  );
+  if (!localStorage.getItem("marklight.settings")) {
+    localStorage.setItem(
+      "marklight.settings",
+      JSON.stringify({ syntax: { inlineMath: true, highlight: true, alerts: true } }),
+    );
+  }
+  const tree = {
+    "/notes": [
+      { name: "子資料夾", path: "/notes/子資料夾", isDir: true },
+      { name: "other.md", path: "/notes/other.md", isDir: false },
+      { name: "sample.md", path: "/notes/sample.md", isDir: false },
+    ],
+    "/notes/子資料夾": [{ name: "深.md", path: "/notes/子資料夾/深.md", isDir: false }],
+  };
   window.__saved = null;
   window.__opened = [];
   window.__TAURI_INTERNALS__ = {
@@ -38,7 +48,22 @@ await page.addInitScript((text) => {
         case "startup_file":
           return "/tmp/sample.md";
         case "open_document":
-          return { path: args.path, text, lineEnding: "lf", bom: false };
+          return {
+            path: args.path,
+            text: args.path.endsWith("sample.md")
+              ? text
+              : "# 另一份文件\n\n內容，[回到範例](./sample.md)。\n\n第二段\n\n- 甲\n- 乙\n\n第三段\n",
+            lineEnding: "lf",
+            bom: false,
+          };
+        case "list_directory":
+          if (!tree[args.path]) throw "找不到資料夾";
+          return tree[args.path];
+        case "plugin:dialog|open":
+          return args.options?.directory ? "/notes" : null;
+        case "plugin:dialog|message":
+          // 「放棄修改？」一律回答放棄
+          return args.buttons?.OkCancelCustom?.[0] ?? args.buttons?.ok ?? "放棄修改";
         case "save_document":
           window.__saved = args.document.text;
           return null;
@@ -371,6 +396,121 @@ try {
   assert.equal(await page.locator(".ml-math").count(), 0, "關閉行內公式後不再排版");
   assert.equal(await visible("$E=mc^2$"), true);
   assert.equal(await page.locator(".ml-math-block").count(), 1, "公式區塊不受影響");
+
+  // ---- 階段 4：檔案樹 ----
+  assert.equal((await page.locator("#files").innerText()).trim(), "尚未開啟資料夾");
+  await page.locator('[data-action="openFolder"]').click();
+  await page.waitForSelector(".tree-item");
+  assert.equal(await page.locator(".tree-root").innerText(), "notes");
+  assert.deepEqual(await page.locator(".tree-item").allInnerTexts(), [
+    "子資料夾",
+    "other.md",
+    "sample.md",
+  ]);
+  await page.locator(".tree-dir").click();
+  await page.waitForSelector(".tree-file >> text=深.md");
+  await page.locator(".tree-file", { hasText: "other.md" }).click();
+  await page.waitForFunction(() =>
+    document.querySelector(".cm-content")?.innerText.includes("另一份文件"),
+  );
+  assert.equal(await page.locator(".tree-file.active").innerText(), "other.md", "標示目前的檔案");
+  assert.ok((await page.title()).startsWith("other.md"), "視窗標題跟著換");
+
+  // 連到另一份文件的連結：Ctrl+點擊在編輯器裡開啟
+  await page.locator(".ml-link", { hasText: "回到範例" }).click({ modifiers: ["Control"] });
+  await page.waitForFunction(() =>
+    document.querySelector(".cm-content")?.innerText.includes("即時渲染"),
+  );
+  assert.equal(await page.locator(".tree-file.active").innerText(), "sample.md");
+  await page.locator(".tree-file", { hasText: "other.md" }).click();
+  await page.waitForFunction(() =>
+    document.querySelector(".cm-content")?.innerText.includes("另一份文件"),
+  );
+
+  // ---- 階段 4：專注模式、打字機模式 ----
+  await clickText("第二段");
+  await page.keyboard.press("F8");
+  assert.equal(await page.locator(".ml-focus-mode").count(), 1);
+  assert.deepEqual(await page.locator(".ml-focused").allInnerTexts(), ["第二段"]);
+  const opacityOf = (text) =>
+    page
+      .locator(".cm-line", { hasText: text })
+      .first()
+      .evaluate((el) => getComputedStyle(el).opacity);
+  await page.waitForTimeout(250);
+  assert.equal(await opacityOf("第二段"), "1");
+  assert.equal(await opacityOf("第三段"), "0.3", "其他段落淡化");
+  await clickText("甲");
+  assert.deepEqual(await page.locator(".ml-focused").allInnerTexts(), ["- 甲", "• 乙"], "整個清單一起");
+  assert.equal(
+    await page.locator('[data-action="toggleFocus"]').getAttribute("aria-pressed"),
+    "true",
+  );
+  await shot("09-focus-mode");
+
+  await page.keyboard.press("F9");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await page.waitForTimeout(200);
+  const offCenter = await page.evaluate(() => {
+    const scroller = document.querySelector(".cm-scroller").getBoundingClientRect();
+    const line = document.querySelector(".cm-line.ml-focused").getBoundingClientRect();
+    return Math.abs((line.top + line.bottom) / 2 - (scroller.top + scroller.bottom) / 2);
+  });
+  assert.ok(offCenter < 40, `打字機模式：游標所在行應在中央（偏移 ${offCenter}px）`);
+  await page.keyboard.press("F9");
+
+  // ---- 階段 4：主題、自訂 CSS、搜尋 ----
+  await page.locator('[data-action="settings"]').click();
+  await page.locator("#setting-theme").selectOption("dark");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.body).backgroundColor),
+    "rgb(28, 30, 34)",
+    "暗色主題",
+  );
+  await page.locator("#setting-theme").selectOption("sepia");
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.body).backgroundColor),
+    "rgb(248, 241, 227)",
+    "護眼主題",
+  );
+  await page.locator("#setting-css").fill(".ml-h1 { letter-spacing: 3px; }");
+  await page.locator("#setting-css").blur();
+  assert.equal(
+    await page.locator(".ml-h1").evaluate((el) => getComputedStyle(el).letterSpacing),
+    "3px",
+    "自訂 CSS 生效",
+  );
+  await shot("10-sepia-theme");
+  await page.locator("#settings menu button").click();
+
+  await clickText("第二段");
+  await page.keyboard.press("Control+f");
+  assert.equal(
+    await page.locator(".cm-search input[name=search]").getAttribute("placeholder"),
+    "尋找",
+    "搜尋面板是中文",
+  );
+  await page.keyboard.type("段");
+  // 測試工具輸入中文不會送出按鍵事件，補一個按鍵讓搜尋面板更新查詢
+  await page.keyboard.press("End");
+  const matches = await page.locator(".cm-searchMatch").count();
+  const query = await page.locator(".cm-search input[name=search]").inputValue();
+  assert.ok(matches >= 2, `搜尋「${query}」應標出符合處，實際 ${matches} 處`);
+  await page.keyboard.press("Escape");
+
+  // ---- 重新載入後設定還在 ----
+  await page.reload();
+  await page.waitForSelector(".tree-item");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "sepia");
+  assert.equal(await page.locator(".ml-focus-mode").count(), 1, "專注模式保留");
+  assert.equal(await page.locator(".ml-typewriter-mode").count(), 0);
+  assert.equal(await page.locator(".tree-root").innerText(), "notes", "記得上次的資料夾");
+  assert.equal(
+    await page.locator(".ml-h1").first().evaluate((el) => getComputedStyle(el).letterSpacing),
+    "3px",
+  );
 
   assert.deepEqual(errors, [], "頁面不應有未處理的錯誤");
   console.log("e2e 全部通過");

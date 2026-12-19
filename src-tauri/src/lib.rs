@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use marklight_core::{Document, Heading, SyntaxOptions, WordCount};
+use marklight_core::{Document, Entry, Heading, SyntaxOptions, WordCount};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -35,6 +35,12 @@ async fn save_document(path: PathBuf, document: Document) -> Result<(), String> 
     document.save(&path).map_err(|e| e.to_string())
 }
 
+/// 列出資料夾的一層內容，供檔案樹使用。
+#[tauri::command]
+async fn list_directory(path: PathBuf) -> Result<Vec<Entry>, String> {
+    marklight_core::list_directory(&path).map_err(|e| e.to_string())
+}
+
 /// 一次回傳預覽 HTML、大綱與字數，減少介面與核心之間的往返。
 #[tauri::command]
 async fn analyze(text: String, syntax: Option<SyntaxOptions>) -> Analysis {
@@ -64,6 +70,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_document,
             save_document,
+            list_directory,
             analyze,
             startup_file
         ])

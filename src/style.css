@@ -21,8 +21,35 @@
     "Noto Sans Mono CJK TC", monospace;
 }
 
+/*
+ * 主題：html 上的 data-theme 決定配色；沒有這個屬性時跟隨系統。
+ * 暗色的變數寫了兩次（明確選擇、跟隨系統），改的時候兩處都要改。
+ */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1c1e22;
+  --bg-soft: #24272c;
+  --fg: #d9dce1;
+  --fg-soft: #8b929c;
+  --border: #33373d;
+  --accent: #6ea0ff;
+  --code-bg: #2a2d33;
+  --mark-bg: #6b5d00;
+  --danger: #ff7b72;
+  --tok-keyword: #ff7b72;
+  --tok-string: #a5d6ff;
+  --tok-number: #79c0ff;
+  --tok-comment: #8b949e;
+  --tok-type: #ffa657;
+  --tok-function: #d2a8ff;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     --bg: #1c1e22;
     --bg-soft: #24272c;
     --fg: #d9dce1;
@@ -39,6 +66,24 @@
     --tok-type: #ffa657;
     --tok-function: #d2a8ff;
   }
+}
+
+:root[data-theme="sepia"] {
+  color-scheme: light;
+  --bg: #f8f1e3;
+  --bg-soft: #efe6d3;
+  --fg: #433422;
+  --fg-soft: #8a7a63;
+  --border: #dccfb6;
+  --accent: #9a5b13;
+  --code-bg: #ece2cc;
+  --mark-bg: #f3d98b;
+  --tok-keyword: #a3371f;
+  --tok-string: #4b6319;
+  --tok-number: #7a4a9c;
+  --tok-comment: #9a8b74;
+  --tok-type: #8a5a00;
+  --tok-function: #2f5f8a;
 }
 
 * {
@@ -101,37 +146,76 @@ button:focus-visible {
   outline-offset: -2px;
 }
 
+button[aria-pressed="true"] {
+  background: var(--border);
+  border-color: var(--fg-soft);
+}
+
 #workspace {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr);
   min-height: 0;
 }
 
-#workspace.hide-outline {
+#workspace.hide-sidebar {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
 #workspace.hide-preview {
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 240px minmax(0, 1fr);
 }
 
-#workspace.hide-outline.hide-preview {
+#workspace.hide-sidebar.hide-preview {
   grid-template-columns: minmax(0, 1fr);
 }
 
-#workspace.hide-outline #outline,
+#workspace.hide-sidebar #sidebar,
 #workspace.hide-preview #preview {
   display: none;
 }
 
-#outline {
-  overflow-y: auto;
-  padding: 8px 4px;
+/* ---- 側欄 ---- */
+
+#sidebar {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 0;
   background: var(--bg-soft);
   border-right: 1px solid var(--border);
+  font-size: 13px;
 }
 
-.outline-item {
+#sidebar .tabs {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+#sidebar [role="tab"][aria-selected="true"] {
+  background: var(--bg);
+  border-color: var(--border);
+  font-weight: 600;
+}
+
+#sidebar [data-action="refreshFiles"] {
+  color: var(--fg-soft);
+  font-size: 12px;
+}
+
+#sidebar nav {
+  overflow-y: auto;
+  padding: 6px 4px;
+}
+
+#sidebar[data-tab="files"] #outline,
+#sidebar[data-tab="outline"] #files,
+#sidebar[data-tab="outline"] [data-action="refreshFiles"] {
+  display: none;
+}
+
+.outline-item,
+.tree-item {
   display: block;
   width: 100%;
   text-align: left;
@@ -147,6 +231,36 @@ button:focus-visible {
 .outline-item.level-4 { padding-left: 46px; }
 .outline-item.level-5 { padding-left: 58px; }
 .outline-item.level-6 { padding-left: 70px; }
+
+.tree-root {
+  padding: 2px 8px 6px;
+  color: var(--fg-soft);
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-dir::before {
+  content: "▸ ";
+  color: var(--fg-soft);
+}
+
+.tree-dir[aria-expanded="true"]::before {
+  content: "▾ ";
+}
+
+.tree-file.active {
+  background: var(--border);
+  font-weight: 600;
+}
+
+.tree-note {
+  padding: 6px 8px;
+  color: var(--fg-soft);
+  font-size: 12px;
+}
 
 #editor {
   min-width: 0;
@@ -292,6 +406,81 @@ button:focus-visible {
 .ml-mark {
   background: var(--mark-bg);
   border-radius: 2px;
+}
+
+/* ---- 專注模式、打字機模式 ---- */
+
+.ml-focus-mode .cm-content > .cm-line:not(.ml-focused),
+.ml-focus-mode .cm-content > :not(.cm-line):not(:focus-within) {
+  opacity: 0.3;
+  transition: opacity 0.15s;
+}
+
+/* 編輯中的公式與圖表，下方的預覽跟著保持清楚 */
+.ml-focus-mode .cm-content > .ml-math-preview,
+.ml-focus-mode .cm-content > .ml-diagram-preview {
+  opacity: 1;
+}
+
+#editor .ml-typewriter-mode .cm-content {
+  padding-top: 45vh;
+  padding-bottom: 45vh;
+}
+
+/* ---- 搜尋面板 ---- */
+
+#editor .cm-panels {
+  background: var(--bg-soft);
+  color: var(--fg);
+  border-color: var(--border);
+  font: 13px var(--font-ui);
+}
+
+#editor .cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 6px 8px;
+}
+
+#editor .cm-search br {
+  flex-basis: 100%;
+  height: 0;
+}
+
+#editor .cm-textfield {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+
+#editor .cm-button {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  background-image: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 10px;
+}
+
+#editor .cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+}
+
+#editor .cm-searchMatch {
+  background: var(--mark-bg);
+}
+
+#editor .cm-searchMatch-selected {
+  outline: 2px solid var(--accent);
 }
 
 /* ---- 公式 ---- */
@@ -499,7 +688,7 @@ button:focus-visible {
 #settings fieldset {
   display: grid;
   gap: 8px;
-  margin: 0;
+  margin: 0 0 12px;
   padding: 10px 14px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -516,6 +705,29 @@ button:focus-visible {
   background: var(--code-bg);
   padding: 0.1em 0.3em;
   border-radius: 4px;
+}
+
+#settings label.stack {
+  display: grid;
+  gap: 4px;
+}
+
+#settings select,
+#settings textarea {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+
+#settings textarea {
+  width: 100%;
+  min-width: 360px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
 }
 
 #settings menu {

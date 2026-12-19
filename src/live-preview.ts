@@ -28,11 +28,18 @@ export interface DocumentContext {
   toAssetUrl: (absolutePath: string) => string;
   /** 用系統預設程式開啟對外連結。 */
   openExternal: (url: string) => void;
+  /** 在編輯器裡開啟另一份文件（絕對路徑）。 */
+  openFile: (absolutePath: string) => void;
 }
 
 export const documentContext = Facet.define<DocumentContext, DocumentContext>({
   combine: (values) =>
-    values[0] ?? { path: null, toAssetUrl: (p) => p, openExternal: () => {} },
+    values[0] ?? {
+      path: null,
+      toAssetUrl: (p) => p,
+      openExternal: () => {},
+      openFile: () => {},
+    },
 });
 
 const hide = Decoration.replace({});
@@ -663,6 +670,10 @@ export const linkClick = EditorView.domEventHandlers({
       }
     } else if (target.kind === "external") {
       view.state.facet(documentContext).openExternal(target.url);
+    } else if (target.kind === "file") {
+      const context = view.state.facet(documentContext);
+      const path = resolveLocalPath(target.path, context.path);
+      if (path) context.openFile(path);
     }
     event.preventDefault();
     return true;

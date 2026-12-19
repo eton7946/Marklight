@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+
+import { defaultSettings, mergeSettings } from "../src/settings";
+
+describe("mergeSettings", () => {
+  it("沒有存過或內容不是物件時用預設值", () => {
+    for (const saved of [null, undefined, 42, "x", []]) {
+      expect(mergeSettings(saved)).toEqual(defaultSettings());
+    }
+  });
+
+  it("舊版只有部分欄位的設定，缺的補預設值", () => {
+    const merged = mergeSettings({ syntax: { inlineMath: true } });
+    expect(merged.syntax).toEqual({ inlineMath: true, highlight: false, alerts: false });
+    expect(merged.theme).toBe("system");
+  });
+
+  it("讀回完整的設定", () => {
+    const saved = {
+      syntax: { inlineMath: true, highlight: true, alerts: true },
+      theme: "sepia",
+      customCss: "body { color: red }",
+      focusMode: true,
+      typewriterMode: true,
+      folder: "C:\\notes",
+    };
+    expect(mergeSettings(saved)).toEqual(saved);
+  });
+
+  it("型別不對或不認得的值被忽略", () => {
+    const merged = mergeSettings({
+      syntax: { inlineMath: "yes", unknown: true },
+      theme: "neon",
+      customCss: 5,
+      focusMode: 1,
+      folder: "",
+      extra: "x",
+    });
+    expect(merged).toEqual(defaultSettings());
+  });
+});
