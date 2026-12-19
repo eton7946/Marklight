@@ -50,7 +50,9 @@ import {
   markdownExtensions,
   syntaxFacet,
 } from "./markdown-ext";
+import { zhTW } from "./phrases";
 import { tableKeymap } from "./table-widget";
+import { focusMode, typewriterMode } from "./view-modes";
 
 export type EditorMode = "live" | "source";
 
@@ -90,6 +92,17 @@ const modeExtensions: Record<EditorMode, Extension> = {
 const modeCompartment = new Compartment();
 const contextCompartment = new Compartment();
 const languageCompartment = new Compartment();
+const viewCompartment = new Compartment();
+
+export interface ViewModes {
+  focus: boolean;
+  typewriter: boolean;
+}
+
+const viewExtensions = (modes: ViewModes) => [
+  modes.focus ? focusMode : [],
+  modes.typewriter ? typewriterMode : [],
+];
 
 const language = (syntax: SyntaxSettings) => [
   markdown({
@@ -105,6 +118,7 @@ export interface EditorOptions {
   mode: EditorMode;
   context: DocumentContext;
   syntax: SyntaxSettings;
+  view: ViewModes;
   /** 應用程式層級的快捷鍵（開檔、存檔等），優先於編輯器內建鍵位。 */
   appKeymap: KeyBinding[];
   onChange: () => void;
@@ -115,6 +129,8 @@ export function createEditorState(options: EditorOptions): EditorState {
     doc: options.text,
     extensions: [
       keymap.of([...options.appKeymap, ...formatKeymap]),
+      EditorState.phrases.of(zhTW),
+      viewCompartment.of(viewExtensions(options.view)),
       highlightSpecialChars(),
       history(),
       drawSelection(),
@@ -161,4 +177,8 @@ export function setDocumentContext(view: EditorView, context: DocumentContext) {
 /** 偏好設定裡的擴充語法開關改變後，換一套解析規則。 */
 export function setSyntaxSettings(view: EditorView, syntax: SyntaxSettings) {
   view.dispatch({ effects: languageCompartment.reconfigure(language(syntax)) });
+}
+
+export function setViewModes(view: EditorView, modes: ViewModes) {
+  view.dispatch({ effects: viewCompartment.reconfigure(viewExtensions(modes)) });
 }

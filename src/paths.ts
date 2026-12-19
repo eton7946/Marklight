@@ -68,6 +68,8 @@ export function slugify(heading: string): string {
 export type LinkTarget =
   | { kind: "anchor"; slug: string }
   | { kind: "external"; url: string }
+  /** 相對或絕對路徑指向的另一份文件，交給應用程式在編輯器裡開啟。 */
+  | { kind: "file"; path: string }
   | { kind: "unsupported" };
 
 /** 判斷連結點下去該做什麼。只放行常見的對外協定。 */
@@ -82,5 +84,11 @@ export function classifyLink(url: string): LinkTarget {
   if (/^www\./i.test(target)) {
     return { kind: "external", url: `https://${target}` };
   }
+  // 其餘帶協定的（javascript:、file: 等）一律不處理
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target) && !/^[a-zA-Z]:[\\/]/.test(target)) {
+    return { kind: "unsupported" };
+  }
+  const path = target.replace(/[#?].*$/, "");
+  if (/\.(md|markdown|mdown|txt)$/i.test(path)) return { kind: "file", path };
   return { kind: "unsupported" };
 }

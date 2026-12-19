@@ -7,14 +7,22 @@ const cache = new Map<string, Result>();
 const pending = new Map<string, Promise<Result>>();
 let counter = 0;
 
-const isDark = () =>
-  typeof matchMedia === "function" &&
-  matchMedia("(prefers-color-scheme: dark)").matches;
+/** 目前畫面是否為暗色：先看使用者選的主題，沒選才跟隨系統。 */
+const isDark = () => {
+  const theme = document.documentElement.dataset.theme;
+  if (theme) return theme === "dark";
+  return (
+    typeof matchMedia === "function" &&
+    matchMedia("(prefers-color-scheme: dark)").matches
+  );
+};
 
 let loader: Promise<typeof import("mermaid").default> | undefined;
 
 function loadMermaid() {
-  loader ??= import("mermaid").then(({ default: mermaid }) => {
+  loader ??= import("mermaid").then(({ default: mermaid }) => mermaid);
+  return loader.then((mermaid) => {
+    // 每次繪製前都設定一次，切換主題後新畫的圖才會跟著換色
     mermaid.initialize({
       startOnLoad: false,
       // strict：圖表裡的 HTML 標籤會被跳脫，點擊事件也不會執行
@@ -24,7 +32,6 @@ function loadMermaid() {
     });
     return mermaid;
   });
-  return loader;
 }
 
 const cacheKey = (code: string) => (isDark() ? "D" : "L") + code;

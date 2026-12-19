@@ -42,3 +42,12 @@ export const analyze = (text: string, syntax: SyntaxOptions = {}) =>
   invoke<Analysis>("analyze", { text, syntax });
 
 export const startupFile = () => invoke<string | null>("startup_file");
+
+export interface Entry {
+  name: string;
+  path: string;
+  isDir: boolean;
+}
+
+export const listDirectory = (path: string) =>
+  invoke<Entry[]>("list_directory", { path });

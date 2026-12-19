@@ -76,8 +76,21 @@ describe("classifyLink", () => {
     expect(classifyLink("www.example.com")).toEqual({ kind: "external", url: "https://www.example.com" });
   });
 
+  it("指向其他文件的路徑", () => {
+    expect(classifyLink("./other.md")).toEqual({ kind: "file", path: "./other.md" });
+    expect(classifyLink("../docs/a.markdown#安裝")).toEqual({ kind: "file", path: "../docs/a.markdown" });
+    expect(classifyLink("C:\\notes\\a.md")).toEqual({ kind: "file", path: "C:\\notes\\a.md" });
+    expect(classifyLink("<my notes.txt>")).toEqual({ kind: "file", path: "my notes.txt" });
+  });
+
+  it("不是文件的檔案不在編輯器裡開", () => {
+    for (const url of ["./a.png", "setup.exe", "folder/", "script.sh"]) {
+      expect(classifyLink(url)).toEqual({ kind: "unsupported" });
+    }
+  });
+
   it("其他協定一律不開啟", () => {
-    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "vbscript:x", "./other.md", ""]) {
+    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "vbscript:x", "data:text/html,x", ""]) {
       expect(classifyLink(url)).toEqual({ kind: "unsupported" });
     }
   });
