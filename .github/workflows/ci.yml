@@ -26,9 +26,24 @@ jobs:
       - run: cargo clippy -p marklight-core --all-targets -- -D warnings
       - run: cargo test -p marklight-core
 
+  frontend:
+    name: 介面測試
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: 真實瀏覽器測試（游標、輸入法、往返一致）
+        run: npm run e2e
+
   app:
     name: 建置（${{ matrix.name }}）
-    needs: core
+    needs: [core, frontend]
     strategy:
       fail-fast: false
       matrix:

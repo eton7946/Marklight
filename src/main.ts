@@ -1,12 +1,9 @@
-import { EditorView, basicSetup } from "codemirror";
-import { EditorState } from "@codemirror/state";
-import { keymap } from "@codemirror/view";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { languages } from "@codemirror/language-data";
+import { EditorView } from "@codemirror/view";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 
 import * as backend from "./backend";
+import { type EditorMode, createEditorState, setEditorMode } from "./editor";
 import type { Heading, LineEnding } from "./backend";
 
 const MD_FILTER = [{ name: "Markdown", extensions: ["md", "markdown", "txt"] }];
@@ -22,6 +19,7 @@ const els = {
   message: $("status-message"),
   count: $("status-count"),
   eol: $("status-eol"),
+  mode: $("status-mode"),
 };
 
 /** 目前文件的狀態。`savedText` 用來判斷是否有未儲存的修改。 */
@@ -34,32 +32,34 @@ const doc = {
 
 const appWindow = getCurrentWindow();
 
+let mode: EditorMode = "live";
+
 const view = new EditorView({
   parent: els.editor,
   state: createState(""),
 });
 
-function createState(text: string): EditorState {
-  return EditorState.create({
-    doc: text,
-    extensions: [
-      // 放在 basicSetup 前面，優先於內建的同鍵位指令
-      keymap.of([
-        { key: "Mod-s", run: () => (void saveFile(), true) },
-        { key: "Mod-Shift-s", run: () => (void saveFileAs(), true) },
-        { key: "Mod-o", run: () => (void openFile(), true) },
-        { key: "Mod-n", run: () => (void newFile(), true) },
-        { key: "Mod-/", run: () => (togglePane("preview"), true) },
-        { key: "Mod-Shift-l", run: () => (togglePane("outline"), true) },
-      ]),
-      basicSetup,
-      markdown({ base: markdownLanguage, codeLanguages: languages }),
-      EditorView.lineWrapping,
-      EditorView.updateListener.of((update) => {
-        if (update.docChanged) onTextChanged();
-      }),
+function createState(text: string) {
+  return createEditorState({
+    text,
+    mode,
+    onChange: onTextChanged,
+    appKeymap: [
+      { key: "Mod-s", run: () => (void saveFile(), true) },
+      { key: "Mod-Shift-s", run: () => (void saveFileAs(), true) },
+      { key: "Mod-o", run: () => (void openFile(), true) },
+      { key: "Mod-n", run: () => (void newFile(), true) },
+      { key: "Mod-/", run: () => (toggleMode(), true) },
+      { key: "Mod-Shift-l", run: () => (togglePane("outline"), true) },
+      { key: "Mod-Shift-p", run: () => (togglePane("preview"), true) },
     ],
   });
+}
+
+function toggleMode() {
+  mode = mode === "live" ? "source" : "live";
+  setEditorMode(view, mode);
+  els.mode.textContent = mode === "live" ? "即時渲染" : "原始碼";
 }
 
 const currentText = () => view.state.doc.toString();
@@ -217,6 +217,7 @@ const actions: Record<string, () => unknown> = {
   save: saveFile,
   saveAs: saveFileAs,
   togglePreview: () => togglePane("preview"),
+  toggleMode,
   toggleOutline: () => togglePane("outline"),
 };
 

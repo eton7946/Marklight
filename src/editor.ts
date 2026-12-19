@@ -1,0 +1,123 @@
+// 編輯器的組態：共用的基本功能，加上可切換的「即時渲染」與「原始碼」兩種模式。
+
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+} from "@codemirror/autocomplete";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+} from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import {
+  HighlightStyle,
+  bracketMatching,
+  defaultHighlightStyle,
+  foldGutter,
+  indentOnInput,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
+import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import {
+  EditorView,
+  type KeyBinding,
+  drawSelection,
+  dropCursor,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+} from "@codemirror/view";
+import { tags as t } from "@lezer/highlight";
+
+import { formatKeymap } from "./format";
+import { livePreview } from "./live-preview";
+
+export type EditorMode = "live" | "source";
+
+/** 即時渲染模式只替程式碼上色，Markdown 本身的樣式交給裝飾處理。 */
+const codeHighlight = HighlightStyle.define([
+  { tag: t.keyword, color: "var(--tok-keyword)" },
+  { tag: [t.string, t.special(t.string)], color: "var(--tok-string)" },
+  { tag: [t.number, t.bool, t.null, t.atom], color: "var(--tok-number)" },
+  { tag: t.comment, color: "var(--tok-comment)", fontStyle: "italic" },
+  { tag: [t.typeName, t.className, t.namespace], color: "var(--tok-type)" },
+  {
+    tag: [t.function(t.variableName), t.function(t.propertyName)],
+    color: "var(--tok-function)",
+  },
+  { tag: t.processingInstruction, color: "var(--fg-soft)" },
+  { tag: t.url, color: "var(--fg-soft)" },
+]);
+
+const modeExtensions: Record<EditorMode, Extension> = {
+  live: [
+    livePreview,
+    syntaxHighlighting(codeHighlight),
+    EditorView.editorAttributes.of({ class: "ml-live" }),
+  ],
+  source: [
+    lineNumbers(),
+    highlightActiveLineGutter(),
+    foldGutter(),
+    highlightActiveLine(),
+    syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    EditorView.editorAttributes.of({ class: "ml-source" }),
+  ],
+};
+
+const modeCompartment = new Compartment();
+
+export interface EditorOptions {
+  text: string;
+  mode: EditorMode;
+  /** 應用程式層級的快捷鍵（開檔、存檔等），優先於編輯器內建鍵位。 */
+  appKeymap: KeyBinding[];
+  onChange: () => void;
+}
+
+export function createEditorState(options: EditorOptions): EditorState {
+  return EditorState.create({
+    doc: options.text,
+    extensions: [
+      keymap.of([...options.appKeymap, ...formatKeymap]),
+      highlightSpecialChars(),
+      history(),
+      drawSelection(),
+      dropCursor(),
+      EditorState.allowMultipleSelections.of(true),
+      indentOnInput(),
+      bracketMatching(),
+      closeBrackets(),
+      autocompletion(),
+      highlightSelectionMatches(),
+      EditorView.lineWrapping,
+      markdown({ base: markdownLanguage, codeLanguages: languages }),
+      modeCompartment.of(modeExtensions[options.mode]),
+      keymap.of([
+        ...closeBracketsKeymap,
+        ...defaultKeymap,
+        ...searchKeymap,
+        ...historyKeymap,
+        ...completionKeymap,
+        indentWithTab,
+      ]),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) options.onChange();
+      }),
+    ],
+  });
+}
+
+export function setEditorMode(view: EditorView, mode: EditorMode) {
+  view.dispatch({
+    effects: modeCompartment.reconfigure(modeExtensions[mode]),
+  });
+}
