@@ -8,6 +8,7 @@
   --accent: #2f6fde;
   --code-bg: #f1f3f5;
   --mark-bg: #fff3a3;
+  --danger: #cf222e;
   --tok-keyword: #cf222e;
   --tok-string: #0a3069;
   --tok-number: #0550ae;
@@ -30,6 +31,7 @@
     --accent: #6ea0ff;
     --code-bg: #2a2d33;
     --mark-bg: #6b5d00;
+    --danger: #ff7b72;
     --tok-keyword: #ff7b72;
     --tok-string: #a5d6ff;
     --tok-number: #79c0ff;
@@ -331,6 +333,94 @@ button:focus-visible {
 .katex-error {
   font-family: var(--font-mono);
   font-size: 0.875em;
+}
+
+/* ---- 圖表、目錄、註腳、提示區塊 ---- */
+
+.ml-diagram {
+  padding: 12px 0;
+  text-align: center;
+  overflow-x: auto;
+  cursor: pointer;
+  color: var(--fg-soft);
+  font-size: 0.875em;
+}
+
+.ml-diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.ml-diagram-preview {
+  cursor: default;
+  border: 1px dashed var(--border);
+  border-top: 0;
+  background: var(--bg-soft);
+}
+
+.ml-diagram-error {
+  text-align: left;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  color: var(--danger);
+  padding: 8px 14px;
+}
+
+.ml-toc {
+  display: grid;
+  gap: 2px;
+  padding: 10px 16px;
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-soft);
+  font-size: 0.95em;
+}
+
+.ml-toc-item {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.ml-toc-item:hover {
+  text-decoration: underline;
+}
+
+.ml-toc-empty {
+  color: var(--fg-soft);
+  font-size: 0.875em;
+}
+
+.ml-footnote {
+  color: var(--accent);
+  font-size: 0.75em;
+  padding: 0 1px;
+  cursor: help;
+}
+
+.ml-footnote::before { content: "["; }
+.ml-footnote::after { content: "]"; }
+
+.ml-footnote-label {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+
+#editor .ml-live .cm-line.ml-alert {
+  color: var(--fg);
+  border-left-color: var(--alert);
+}
+
+.ml-alert-note { --alert: #2f6fde; }
+.ml-alert-tip { --alert: #1a7f37; }
+.ml-alert-important { --alert: #8250df; }
+.ml-alert-warning { --alert: #9a6700; }
+.ml-alert-caution { --alert: #cf222e; }
+
+.ml-alert-label {
+  color: var(--alert);
+  font-weight: 600;
 }
 
 /* ---- 表格 ---- */

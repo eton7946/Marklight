@@ -1,12 +1,15 @@
 // Markdown 解析器的擴充語法：公式與螢光標記。
 // 預設值對照 Typora 文件：區塊公式一律開啟，行內公式與螢光標記要在偏好設定開啟。
 
+import { Facet } from "@codemirror/state";
 import { tags as t } from "@lezer/highlight";
 import type { MarkdownConfig } from "@lezer/markdown";
 
 const DOLLAR = 36;
 const EQUALS = 61;
 const BACKSLASH = 92;
+const BRACKET_OPEN = 91;
+const CARET = 94;
 
 /**
  * 區塊公式：
@@ -152,14 +155,51 @@ export const highlight: MarkdownConfig = {
   ],
 };
 
+/**
+ * 註腳：內文裡的 `[^1]` 是參照，行首的 `[^1]:` 是定義。
+ * 排在連結規則之前，否則 `[^1]` 會被當成參照式連結。
+ */
+export const footnote: MarkdownConfig = {
+  defineNodes: [
+    { name: "FootnoteReference" },
+    { name: "FootnoteLabel", style: t.labelName },
+  ],
+  parseInline: [
+    {
+      name: "Footnote",
+      before: "Link",
+      parse(cx, next, pos) {
+        if (next !== BRACKET_OPEN || cx.char(pos + 1) !== CARET) return -1;
+        const match = /^\[\^([^\s\[\]]+)\]/.exec(cx.slice(pos, Math.min(cx.end, pos + 80)));
+        if (!match) return -1;
+        const end = pos + match[0].length;
+        const atLineStart = pos === cx.offset || cx.slice(pos - 1, pos) === "\n";
+        if (atLineStart && cx.char(end) === 58 /* : */) {
+          return cx.addElement(cx.elt("FootnoteLabel", pos, end + 1));
+        }
+        return cx.addElement(cx.elt("FootnoteReference", pos, end));
+      },
+    },
+  ],
+};
+
 export interface SyntaxSettings {
   inlineMath: boolean;
   highlight: boolean;
+  /** GitHub 風格的提示區塊：`> [!NOTE]` */
+  alerts: boolean;
 }
 
-export function markdownExtensions(settings: SyntaxSettings): MarkdownConfig[] {
+/** 讓裝飾規則讀得到目前的語法設定（提示區塊是樣式層的判斷，不在解析器裡）。 */
+export const syntaxFacet = Facet.define<SyntaxSettings, SyntaxSettings>({
+  combine: (values) =>
+    values[0] ?? { inlineMath: false, highlight: false, alerts: false },
+});
+
+export function markdownExtensions(settings: Pick<SyntaxSettings, "inlineMath" | "highlight">): MarkdownConfig[] {
   return [
     blockMath,
+    footnote,
     ...(settings.inlineMath ? [inlineMath] : []),
     ...(settings.highlight ? [highlight] : []),
   ];

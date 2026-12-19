@@ -14,7 +14,7 @@ const browser = await chromium.launch({
   channel: process.env.E2E_CHANNEL ?? "chrome",
   args: ["--no-sandbox"],
 });
-const page = await browser.newPage({ viewport: { width: 1100, height: 1900 } });
+const page = await browser.newPage({ viewport: { width: 1100, height: 2600 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 
@@ -22,7 +22,7 @@ page.on("pageerror", (e) => errors.push(String(e)));
 await page.addInitScript((text) => {
   localStorage.setItem(
     "marklight.settings",
-    JSON.stringify({ syntax: { inlineMath: true, highlight: true } }),
+    JSON.stringify({ syntax: { inlineMath: true, highlight: true, alerts: true } }),
   );
   window.__saved = null;
   window.__opened = [];
@@ -231,6 +231,48 @@ try {
   assert.ok((await save()).includes("\\frac{1}{3} + C\n$$"), "公式內容可編輯");
   await shot("07-math-editing");
   await clickText("有序一");
+
+  // ---- 階段 3：圖表、目錄、註腳、提示區塊 ----
+  await page.waitForSelector(".ml-diagram svg", { timeout: 60000 });
+  assert.equal(await visible("graph TD"), false, "圖表原始碼已換成圖");
+  assert.equal(
+    await page.locator(".ml-diagram svg").evaluate((svg) => svg.textContent.includes("判斷")),
+    true,
+    "圖表內容畫出來了",
+  );
+  assert.deepEqual(
+    await page.locator(".ml-toc-item").allInnerTexts(),
+    ["Marklight 即時渲染測試", "清單", "結尾", "結尾段落。 新增重點文字中文"],
+    "目錄列出所有標題",
+  );
+  assert.equal(await page.locator(".ml-alert-label").innerText(), "警告");
+  assert.equal(await visible("[!WARNING]"), false);
+  const note = page.locator(".ml-footnote");
+  assert.equal(await note.innerText(), "1");
+  assert.ok((await note.getAttribute("title")).startsWith("註腳的 說明文字"), "滑鼠移上註腳顯示內容");
+  await shot("06b-diagram-toc-alert");
+
+  await page.locator(".ml-diagram").click();
+  assert.equal(await visible("graph TD"), true, "點圖表後顯示原始碼");
+  await page.waitForSelector(".ml-diagram-preview svg");
+  await page.keyboard.type("\n  C --> D[結束]");
+  await page.waitForFunction(
+    () => document.querySelector(".ml-diagram-preview svg")?.textContent.includes("結束"),
+    null,
+    { timeout: 30000 },
+  );
+  await page.keyboard.type("\n  這不是合法語法 ->->");
+  await page.waitForSelector(".ml-diagram-error", { timeout: 30000 });
+  for (let i = 0; i < 15; i++) await page.keyboard.press("Backspace");
+  await page.waitForSelector(".ml-diagram-preview svg", { timeout: 30000 });
+  await shot("06c-diagram-editing");
+
+  await note.click({ modifiers: ["Control"] });
+  assert.equal(await visible("[^1]: 註腳的"), true);
+  await page.locator(".ml-toc-item", { hasText: "結尾" }).first().dispatchEvent("mousedown");
+  assert.equal(await visible("## 結尾"), true, "點目錄項目跳到標題");
+  await clickText("有序一");
+  assert.equal(await page.locator(".ml-diagram svg").count(), 1, "離開後圖表收合回一張圖");
 
   // ---- 階段 3：表格 ----
   const cell = (r, c) => page.locator(`.ml-table-grid [data-row="${r}"][data-col="${c}"]`);
