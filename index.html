@@ -12,7 +12,9 @@
       <button data-action="open" title="Ctrl+O">開啟</button>
       <button data-action="save" title="Ctrl+S">儲存</button>
       <button data-action="saveAs" title="Ctrl+Shift+S">另存新檔</button>
+      <button data-action="insertTable" title="Ctrl+T">插入表格</button>
       <span class="spacer"></span>
+      <button data-action="settings">偏好設定</button>
       <button data-action="toggleOutline" title="Ctrl+Shift+L">大綱</button>
       <button data-action="toggleMode" title="Ctrl+/">原始碼模式</button>
       <button data-action="togglePreview" title="Ctrl+Shift+P">預覽</button>
@@ -29,6 +31,23 @@
       <span id="status-count"></span>
       <span id="status-eol"></span>
     </footer>
+    <dialog id="settings">
+      <form method="dialog">
+        <h2>偏好設定</h2>
+        <fieldset>
+          <legend>Markdown 擴充語法</legend>
+          <label>
+            <input type="checkbox" data-syntax="inlineMath" />
+            行內公式 <code>$x^2$</code>
+          </label>
+          <label>
+            <input type="checkbox" data-syntax="highlight" />
+            螢光標記 <code>==重點==</code>
+          </label>
+        </fieldset>
+        <menu><button value="close">關閉</button></menu>
+      </form>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

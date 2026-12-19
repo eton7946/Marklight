@@ -10,8 +10,12 @@ import {
   createEditorState,
   setDocumentContext,
   setEditorMode,
+  setSyntaxSettings,
 } from "./editor";
 import type { DocumentContext } from "./live-preview";
+import { renderMath } from "./math";
+import { loadSettings, saveSettings } from "./settings";
+import { insertTable } from "./table-widget";
 import type { Heading, LineEnding } from "./backend";
 
 const MD_FILTER = [{ name: "Markdown", extensions: ["md", "markdown", "txt"] }];
@@ -41,6 +45,7 @@ const doc = {
 const appWindow = getCurrentWindow();
 
 let mode: EditorMode = "live";
+const settings = loadSettings();
 
 const view = new EditorView({
   parent: els.editor,
@@ -63,6 +68,7 @@ function createState(text: string) {
     text,
     mode,
     context: editorContext(),
+    syntax: settings.syntax,
     onChange: onTextChanged,
     appKeymap: [
       { key: "Mod-s", run: () => (void saveFile(), true) },
@@ -112,11 +118,17 @@ function onTextChanged() {
 
 async function refreshAnalysis() {
   const seq = ++analyzeSeq;
-  const result = await backend.analyze(currentText());
+  const result = await backend.analyze(currentText(), settings.syntax);
   if (seq !== analyzeSeq) return; // 已有更新的請求，丟棄舊結果
 
   // HTML 由 Rust 核心產生，原始 HTML 與危險連結已在核心跳脫。
   els.preview.innerHTML = result.html;
+  for (const el of els.preview.querySelectorAll<HTMLElement>("[data-math-style]")) {
+    el.innerHTML = renderMath(
+      (el.textContent ?? "").trim(),
+      el.dataset.mathStyle === "display",
+    );
+  }
   renderOutline(result.outline);
   const { words, characters, lines } = result.wordCount;
   els.count.textContent = `${words} 字詞 · ${characters} 字元 · ${lines} 行`;
@@ -232,6 +244,32 @@ async function saveFile(): Promise<boolean> {
   return doc.path ? writeTo(doc.path) : saveFileAs();
 }
 
+// ---- 偏好設定 ------------------------------------------------------------
+
+const settingsDialog = $<HTMLDialogElement>("settings");
+const syntaxBoxes = settingsDialog.querySelectorAll<HTMLInputElement>(
+  "input[data-syntax]",
+);
+
+function openSettings() {
+  for (const box of syntaxBoxes) {
+    box.checked = settings.syntax[box.dataset.syntax as keyof typeof settings.syntax];
+  }
+  settingsDialog.showModal();
+}
+
+settingsDialog.addEventListener("change", (event) => {
+  const box = event.target as HTMLInputElement;
+  const key = box.dataset.syntax as keyof typeof settings.syntax | undefined;
+  if (!key) return;
+  settings.syntax[key] = box.checked;
+  saveSettings(settings);
+  setSyntaxSettings(view, settings.syntax);
+  void refreshAnalysis();
+});
+
+settingsDialog.addEventListener("close", () => view.focus());
+
 // ---- 事件繫結 ------------------------------------------------------------
 
 const actions: Record<string, () => unknown> = {
@@ -242,6 +280,11 @@ const actions: Record<string, () => unknown> = {
   togglePreview: () => togglePane("preview"),
   toggleMode,
   toggleOutline: () => togglePane("outline"),
+  insertTable: () => {
+    if (mode !== "live") toggleMode();
+    insertTable(view);
+  },
+  settings: openSettings,
 };
 
 document.getElementById("toolbar")!.addEventListener("click", (event) => {
