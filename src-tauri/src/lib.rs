@@ -41,6 +41,66 @@ async fn list_directory(path: PathBuf) -> Result<Vec<Entry>, String> {
     marklight_core::list_directory(&path).map_err(|e| e.to_string())
 }
 
+/// 存下貼上的圖片。圖片資料走原始位元組傳輸（不經 JSON），
+/// 目的資料夾與檔名放在標頭裡，值經過 URL 編碼以容納中文。
+#[tauri::command]
+fn save_image(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("圖片資料格式不正確".into());
+    };
+    let header = |name: &str| -> Result<String, String> {
+        let value = request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| format!("缺少標頭 {name}"))?;
+        Ok(percent_decode(value))
+    };
+    let dir = header("x-marklight-dir")?;
+    let name = header("x-marklight-name")?;
+    marklight_core::images::save_image(dir, &name, bytes)
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
+}
+
+/// 解開 `%E5%9C%96` 這種 URL 編碼；格式不對的部分原樣保留。
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%')
+            .then(|| text.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 把拖進來的圖片複製到文件旁的資料夾。
+#[tauri::command]
+async fn import_image(source: PathBuf, dir: PathBuf) -> Result<String, String> {
+    marklight_core::images::import_image(&source, &dir)
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
+}
+
+/// 開啟系統的列印對話框（匯出 PDF 用）。
+#[tauri::command]
+fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.print().map_err(|e| e.to_string())
+}
+
 /// 一次回傳預覽 HTML、大綱與字數，減少介面與核心之間的往返。
 #[tauri::command]
 async fn analyze(text: String, syntax: Option<SyntaxOptions>) -> Analysis {
@@ -71,6 +131,9 @@ pub fn run() {
             open_document,
             save_document,
             list_directory,
+            save_image,
+            import_image,
+            print_window,
             analyze,
             startup_file
         ])

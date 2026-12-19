@@ -30,6 +30,11 @@ export interface DocumentContext {
   openExternal: (url: string) => void;
   /** 在編輯器裡開啟另一份文件（絕對路徑）。 */
   openFile: (absolutePath: string) => void;
+  /**
+   * 把貼上的圖片存到文件旁，回傳要寫進 Markdown 的相對路徑；
+   * 存不了（例如文件還沒存檔）時回傳 null。
+   */
+  savePastedImage: (file: File, suggestedName: string) => Promise<string | null>;
 }
 
 export const documentContext = Facet.define<DocumentContext, DocumentContext>({
@@ -39,6 +44,7 @@ export const documentContext = Facet.define<DocumentContext, DocumentContext>({
       toAssetUrl: (p) => p,
       openExternal: () => {},
       openFile: () => {},
+      savePastedImage: async () => null,
     },
 });
 

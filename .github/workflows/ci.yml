@@ -35,6 +35,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # 端對端測試會呼叫 Rust 核心產生匯出用的 HTML
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: npm ci
       - run: npm test
       - run: npm run build

@@ -51,3 +51,18 @@ export interface Entry {
 
 export const listDirectory = (path: string) =>
   invoke<Entry[]>("list_directory", { path });
+
+/** 存下貼上的圖片，回傳實際存檔的絕對路徑。圖片資料以原始位元組傳送。 */
+export const saveImage = (dir: string, name: string, bytes: Uint8Array) =>
+  invoke<string>("save_image", bytes, {
+    headers: {
+      "x-marklight-dir": encodeURIComponent(dir),
+      "x-marklight-name": encodeURIComponent(name),
+    },
+  });
+
+/** 把別處的圖片複製到 `dir`，回傳複本的絕對路徑。 */
+export const importImage = (source: string, dir: string) =>
+  invoke<string>("import_image", { source, dir });
+
+export const printWindow = () => invoke<void>("print_window");

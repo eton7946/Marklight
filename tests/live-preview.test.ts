@@ -21,6 +21,7 @@ const context = documentContext.of({
   toAssetUrl: (path) => `asset://${path}`,
   openExternal: () => {},
   openFile: () => {},
+  savePastedImage: async () => null,
 });
 
 /** 用 `|` 標出游標位置建立狀態；沒有 `|` 時游標放在文件結尾之外的新行。 */
