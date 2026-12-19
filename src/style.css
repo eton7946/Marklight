@@ -263,9 +263,27 @@ button:focus-visible {
   color: var(--fg-soft);
 }
 
-#editor .ml-live .cm-line.ml-fence-idle {
+/* 游標不在區塊內時：沒有語言名稱的圍欄行收合成一點留白 */
+#editor .ml-live .cm-line.ml-fence-collapsed {
+  height: 8px;
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
+}
+
+/* 有語言名稱的開頭圍欄：只留語言名稱當標籤 */
+#editor .ml-live .cm-line.ml-fence-lang {
   font-size: 0.7em;
-  opacity: 0.6;
+  text-align: right;
+  opacity: 0.7;
+  user-select: none;
+}
+
+/* 清單縮排：每個空白固定為 0.75em，巢狀層級才看得出來 */
+.ml-indent {
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  letter-spacing: calc(0.75em - 1ch);
 }
 
 .ml-bullet,

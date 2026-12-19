@@ -3,10 +3,21 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
-import { buildDecorations } from "../src/live-preview";
+import {
+  buildDecorations,
+  documentContext,
+  headingPosition,
+  linkTargetAt,
+} from "../src/live-preview";
+
+const context = documentContext.of({
+  path: "/home/eton/notes/a.md",
+  toAssetUrl: (path) => `asset://${path}`,
+  openExternal: () => {},
+});
 
 /** 用 `|` 標出游標位置建立狀態；沒有 `|` 時游標放在文件結尾之外的新行。 */
-function stateOf(source: string): EditorState {
+function stateOf(source: string, saved = true): EditorState {
   let cursor = source.indexOf("|");
   let doc = source;
   if (cursor >= 0) {
@@ -18,7 +29,7 @@ function stateOf(source: string): EditorState {
   const state = EditorState.create({
     doc,
     selection: EditorSelection.cursor(cursor),
-    extensions: [markdown({ base: markdownLanguage })],
+    extensions: [markdown({ base: markdownLanguage }), saved ? context : []],
   });
   ensureSyntaxTree(state, state.doc.length, 5000);
   return state;
@@ -31,8 +42,8 @@ interface Summary {
   lines: Record<number, string>;
 }
 
-function summarize(source: string): Summary {
-  const state = stateOf(source);
+function summarize(source: string, saved = true): Summary {
+  const state = stateOf(source, saved);
   const result: Summary = { hidden: [], widgets: [], marks: {}, lines: {} };
   const iter = buildDecorations(state).iter();
   for (; iter.value; iter.next()) {
@@ -42,7 +53,10 @@ function summarize(source: string): Summary {
       const n = state.doc.lineAt(iter.from).number;
       result.lines[n] = [result.lines[n], spec.class].filter(Boolean).join(" ");
     } else if (spec.widget) {
-      result.widgets.push(`${spec.widget.constructor.name}:${text}`);
+      const widget = spec.widget as { src?: string };
+      result.widgets.push(
+        `${spec.widget.constructor.name}:${widget.src ?? text}`,
+      );
     } else if (spec.class) {
       (result.marks[spec.class] ??= []).push(text);
     } else {
@@ -134,17 +148,26 @@ describe("連結與圖片", () => {
 
   it("網路圖片換成圖片元件", () => {
     const s = summarize("![說明](https://example.com/a.png)");
-    expect(s.widgets).toEqual(["ImageWidget:![說明](https://example.com/a.png)"]);
+    expect(s.widgets).toEqual(["ImageWidget:https://example.com/a.png"]);
   });
 
   it("編輯圖片語法時原始碼與圖片並存", () => {
     const s = summarize("![說|明](https://example.com/a.png)");
-    expect(s.widgets).toEqual(["ImageWidget:"]);
+    expect(s.widgets).toEqual(["ImageWidget:https://example.com/a.png"]);
     expect(s.hidden).toEqual([]);
   });
 
-  it("本機圖片暫時維持原始碼", () => {
-    expect(summarize("![圖](./a.png)").widgets).toEqual([]);
+  it("本機圖片以文件所在資料夾解析", () => {
+    expect(summarize("![圖](./img/a.png)").widgets).toEqual([
+      "ImageWidget:asset:///home/eton/notes/img/a.png",
+    ]);
+    expect(summarize("![圖](/tmp/b%20c.png)").widgets).toEqual([
+      "ImageWidget:asset:///tmp/b c.png",
+    ]);
+  });
+
+  it("文件未存檔時，相對路徑的圖片維持原始碼", () => {
+    expect(summarize("![圖](./img/a.png)", false).widgets).toEqual([]);
   });
 });
 
@@ -183,14 +206,33 @@ describe("區塊", () => {
     expect(summarize("上\n\n---|\n\n下").widgets).toEqual([]);
   });
 
-  it("程式碼區塊：圍欄行在游標離開後淡化", () => {
+  it("程式碼區塊：游標離開後圍欄收合，語言名稱留作標籤", () => {
     const idle = summarize("```js\nlet a = 1;\n```");
-    expect(idle.lines[1]).toBe("ml-codeblock ml-fence ml-fence-idle");
+    expect(idle.lines[1]).toBe("ml-codeblock ml-fence ml-fence-lang");
+    expect(idle.hidden).toEqual(["```"]);
     expect(idle.lines[2]).toBe("ml-codeblock");
-    expect(idle.lines[3]).toBe("ml-codeblock ml-fence ml-fence-idle");
+    expect(idle.lines[3]).toBe("ml-codeblock ml-fence ml-fence-collapsed");
 
+    const noLang = summarize("```\ncode\n```");
+    expect(noLang.lines[1]).toBe("ml-codeblock ml-fence ml-fence-collapsed");
+    expect(noLang.hidden).toEqual([]);
+  });
+
+  it("程式碼區塊：游標在區塊內時顯示圍欄", () => {
     const active = summarize("```js\nlet a| = 1;\n```");
     expect(active.lines[1]).toBe("ml-codeblock ml-fence");
+    expect(active.lines[3]).toBe("ml-codeblock ml-fence");
+    expect(active.hidden).toEqual([]);
+  });
+
+  it("巢狀清單的縮排空白套上固定寬度", () => {
+    const s = summarize("- 甲\n  - 乙\n    - 丙\n  接續文字\n\n1. 丁\n   1. 戊");
+    expect(s.marks["ml-indent"]).toEqual(["  ", "    ", "  ", "   "]);
+  });
+
+  it("清單裡程式碼區塊的縮排不動", () => {
+    const s = summarize("- 甲\n\n  ```\n  code\n  ```\n\n  文字");
+    expect(s.marks["ml-indent"]).toEqual(["  "]);
   });
 
   it("程式碼區塊內不套行內樣式", () => {
@@ -206,6 +248,42 @@ describe("區塊", () => {
       "ml-table",
       "ml-table",
     ]);
+  });
+});
+
+describe("連結目標", () => {
+  const target = (source: string) => {
+    const state = stateOf(source);
+    return linkTargetAt(state, state.selection.main.head);
+  };
+
+  it("行內連結", () => {
+    expect(target("看[官|網](https://example.com)")).toBe("https://example.com");
+    expect(target("看[官網](https://exa|mple.com)")).toBe("https://example.com");
+  });
+
+  it("參照式連結會找到定義", () => {
+    const refs = "\n\n[site]: https://example.com\n[官網]: https://example.org";
+    expect(target("看[官|網][Site]" + refs)).toBe("https://example.com");
+    expect(target("看[官|網]這裡" + refs)).toBe("https://example.org");
+    expect(target("看[沒|有][missing]" + refs)).toBeNull();
+  });
+
+  it("自動連結與裸網址", () => {
+    expect(target("<https://exa|mple.com>")).toBe("https://example.com");
+    expect(target("看 https://exa|mple.org 這")).toBe("https://example.org");
+  });
+
+  it("不在連結上", () => {
+    expect(target("一般|文字 [連結](u)")).toBeNull();
+    expect(target("![圖|片](https://x/y.png)")).toBeNull();
+  });
+
+  it("錨點對應到標題位置", () => {
+    const state = stateOf("# 開頭\n\n## 安裝與 **設定**！\n\n```\n# 安裝\n```\n\nSetext 標題\n---");
+    expect(headingPosition(state, "安裝與-設定")).toBe(6);
+    expect(headingPosition(state, "setext-標題")).toBe(state.doc.line(9).from);
+    expect(headingPosition(state, "安裝")).toBeNull();
   });
 });
 

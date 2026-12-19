@@ -1,9 +1,17 @@
 import { EditorView } from "@codemirror/view";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 
 import * as backend from "./backend";
-import { type EditorMode, createEditorState, setEditorMode } from "./editor";
+import {
+  type EditorMode,
+  createEditorState,
+  setDocumentContext,
+  setEditorMode,
+} from "./editor";
+import type { DocumentContext } from "./live-preview";
 import type { Heading, LineEnding } from "./backend";
 
 const MD_FILTER = [{ name: "Markdown", extensions: ["md", "markdown", "txt"] }];
@@ -39,10 +47,22 @@ const view = new EditorView({
   state: createState(""),
 });
 
+function editorContext(): DocumentContext {
+  return {
+    path: doc.path,
+    toAssetUrl: convertFileSrc,
+    openExternal: (url) =>
+      void openUrl(url).catch((err) =>
+        message(String(err), { title: "無法開啟連結", kind: "error" }),
+      ),
+  };
+}
+
 function createState(text: string) {
   return createEditorState({
     text,
     mode,
+    context: editorContext(),
     onChange: onTextChanged,
     appKeymap: [
       { key: "Mod-s", run: () => (void saveFile(), true) },
@@ -190,7 +210,10 @@ async function writeTo(path: string): Promise<boolean> {
     await message(String(err), { title: "無法儲存檔案", kind: "error" });
     return false;
   }
-  doc.path = path;
+  if (doc.path !== path) {
+    doc.path = path;
+    setDocumentContext(view, editorContext());
+  }
   doc.savedText = text;
   updateTitle();
   setStatus(`已儲存 ${new Date().toLocaleTimeString()}`);
