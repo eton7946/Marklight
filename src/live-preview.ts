@@ -16,6 +16,7 @@ import {
 } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 
+import { emojiFor, emojiReady, loadEmoji } from "./emoji";
 import { syntaxFacet } from "./markdown-ext";
 import { renderMath, texOf } from "./math";
 import { classifyLink, resolveLocalPath, slugify } from "./paths";
@@ -119,6 +120,25 @@ class CheckboxWidget extends WidgetType {
   }
   ignoreEvent() {
     return false;
+  }
+}
+
+class EmojiWidget extends WidgetType {
+  constructor(
+    readonly emoji: string,
+    readonly code: string,
+  ) {
+    super();
+  }
+  eq(other: EmojiWidget) {
+    return other.emoji === this.emoji;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "ml-emoji";
+    el.textContent = this.emoji;
+    el.title = this.code;
+    return el;
   }
 }
 
@@ -495,6 +515,17 @@ export function buildDecorations(
             decorateHtmlTag(state, node, out, handledTags);
             return false;
 
+          case "Emoji": {
+            const code = state.sliceDoc(from, to);
+            const emoji = emojiFor(code.slice(1, -1));
+            if (emoji && !touches(state, from, to)) {
+              out.push(
+                Decoration.replace({ widget: new EmojiWidget(emoji, code) }).range(from, to),
+              );
+            }
+            return false;
+          }
+
           case "InlineMath":
             if (touches(state, from, to)) {
               out.push(Decoration.mark({ class: "ml-math-source" }).range(from, to));
@@ -858,13 +889,21 @@ export const livePreview = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
     stale = false;
+    /** 建立裝飾時 emoji 對照表是否已經載入；載入後要重算一次。 */
+    hadEmoji = emojiReady();
 
     constructor(view: EditorView) {
       this.decorations = buildDecorations(view.state, view.visibleRanges);
+      if (!this.hadEmoji) {
+        // 載入完成後送一個空的交易，觸發下面的 update 重算
+        void loadEmoji().then(() => view.dispatch({}));
+      }
     }
 
     update(update: ViewUpdate) {
+      const emojiArrived = emojiReady() && !this.hadEmoji;
       const changed =
+        emojiArrived ||
         update.docChanged ||
         update.selectionSet ||
         update.viewportChanged ||
@@ -880,6 +919,7 @@ export const livePreview = ViewPlugin.fromClass(
       }
       if (changed || this.stale) {
         this.stale = false;
+        this.hadEmoji = emojiReady();
         this.decorations = buildDecorations(
           update.state,
           update.view.visibleRanges,

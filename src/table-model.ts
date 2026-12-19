@@ -11,20 +11,19 @@ export interface TableModel {
   rows: string[][];
 }
 
-/** 把一行拆成儲存格。`\|` 與行內程式碼裡的 `|` 不算分隔符號。 */
+/**
+ * 把一行拆成儲存格。只有 `\|` 不算分隔符號；依 GFM 規格，行內程式碼裡的 `|`
+ * 沒有跳脫的話一樣會把儲存格切開。
+ */
 export function splitRow(line: string): string[] {
   const cells: string[] = [];
   let current = "";
-  let inCode = false;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
     if (ch === "\\" && i + 1 < line.length) {
       current += ch + line[i + 1];
       i++;
-    } else if (ch === "`") {
-      inCode = !inCode;
-      current += ch;
-    } else if (ch === "|" && !inCode) {
+    } else if (ch === "|") {
       cells.push(current);
       current = "";
     } else {

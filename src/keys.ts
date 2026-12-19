@@ -12,6 +12,20 @@ export interface KeyEventLike {
 
 const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock"]);
 
+const PUNCTUATION: Record<string, string> = {
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Slash: "/",
+  Minus: "-",
+  Equal: "=",
+  Backquote: "`",
+  Comma: ",",
+  Period: ".",
+  Semicolon: ";",
+  Quote: "'",
+};
+
 /** 可以不帶修飾鍵單獨當快捷鍵的按鍵。其他按鍵單獨按是在打字，不能拿來設定。 */
 const STANDALONE = /^(F\d{1,2}|Escape)$/;
 
@@ -22,10 +36,11 @@ const STANDALONE = /^(F\d{1,2}|Escape)$/;
 export function keyFromEvent(event: KeyEventLike, mac: boolean): string | null {
   if (MODIFIER_KEYS.has(event.key)) return null;
 
-  // 用實體按鍵位置取字母與數字，Shift+5 才會是 5 而不是 %
+  // 用實體按鍵位置取字母、數字與符號，Shift+5 才會是 5 而不是 %、Shift+[ 才會是 [ 而不是 {
   let base: string;
   if (/^Key[A-Z]$/.test(event.code)) base = event.code.slice(3).toLowerCase();
   else if (/^Digit\d$/.test(event.code)) base = event.code.slice(5);
+  else if (event.code in PUNCTUATION) base = PUNCTUATION[event.code];
   else if (event.key === " ") base = "Space";
   else base = event.key.length === 1 ? event.key.toLowerCase() : event.key;
 

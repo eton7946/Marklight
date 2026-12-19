@@ -1,7 +1,7 @@
 // 表格的圖形化編輯：把 Markdown 表格換成真正的 <table>，儲存格可以直接輸入。
 // 每次修改都透過 table-model 改寫整段表格原始碼，文件本體仍是 Markdown。
 
-import { syntaxTree } from "@codemirror/language";
+import { language, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import {
   EditorView,
@@ -10,6 +10,9 @@ import {
   runScopeHandlers,
 } from "@codemirror/view";
 
+import type { MarkdownParser } from "@lezer/markdown";
+
+import { renderInline } from "./inline-render";
 import {
   type Align,
   type TableModel,
@@ -111,6 +114,20 @@ function leaveTable(view: EditorView, range: TableRange, direction: "up" | "down
   }
 }
 
+/**
+ * 儲存格的顯示內容。有焦點（正在編輯）時顯示原始的 Markdown 文字，
+ * 沒有焦點時顯示渲染後的結果。原始文字一律記在 data-raw。
+ */
+function paintCell(view: EditorView, cell: HTMLElement, raw: string, editing: boolean) {
+  cell.dataset.raw = raw;
+  const parser = view.state.facet(language)?.parser as MarkdownParser | undefined;
+  if (editing || !parser || typeof parser.parseInline !== "function") {
+    cell.textContent = raw;
+  } else {
+    cell.replaceChildren(renderInline(raw, parser));
+  }
+}
+
 const TOOLBAR: { action: string; label: string; title: string }[] = [
   { action: "row-below", label: "＋列", title: "在下方插入一列" },
   { action: "col-right", label: "＋欄", title: "在右邊插入一欄" },
@@ -184,7 +201,7 @@ export class TableWidget extends WidgetType {
         cell.dataset.row = String(row);
         cell.dataset.col = String(column);
         cell.style.textAlign = model.aligns[column] ?? "";
-        cell.textContent = text;
+        paintCell(view, cell, text, false);
         tr.append(cell);
       });
     });
@@ -194,6 +211,12 @@ export class TableWidget extends WidgetType {
       if (!cell) return;
       wrap.dataset.row = cell.dataset.row;
       wrap.dataset.col = cell.dataset.col;
+      // 進入編輯：換成原始的 Markdown 文字
+      paintCell(view, cell, cell.dataset.raw ?? "", true);
+    });
+    table.addEventListener("focusout", (event) => {
+      const cell = (event.target as HTMLElement).closest<HTMLElement>("th,td");
+      if (cell) paintCell(view, cell, cell.dataset.raw ?? "", false);
     });
     table.addEventListener("input", (event) => {
       const cell = (event.target as HTMLElement).closest<HTMLElement>("th,td");
@@ -212,7 +235,7 @@ export class TableWidget extends WidgetType {
   }
 
   /** 列數與欄數沒變時就地更新，保住正在輸入的儲存格與游標。 */
-  updateDOM(dom: HTMLElement): boolean {
+  updateDOM(dom: HTMLElement, view: EditorView): boolean {
     const model = parseTable(this.source);
     const table = dom.querySelector("table");
     if (!model || !table) return false;
@@ -226,8 +249,20 @@ export class TableWidget extends WidgetType {
     rows.forEach((cells, row) => {
       cells.forEach((text, column) => {
         const cell = table.rows[row].cells[column];
-        if (cell.textContent !== text) cell.textContent = text;
         cell.style.textAlign = model.aligns[column] ?? "";
+        const editing = cell === cell.ownerDocument.activeElement;
+        if (editing) {
+          // 這次更新就是使用者在這一格打字造成的：畫面上的文字才是對的，完全不動它。
+          // 模型裡的文字會去掉前後空白，拿它覆蓋回來的話，剛打的空白會消失、游標會跳到開頭。
+          if (dom.dataset.committing === "1") return;
+          // 其他來源的變動（復原、重做）：換成新內容，游標放到最後
+          if (cell.textContent !== text) {
+            paintCell(view, cell, text, true);
+            placeCaretAtEnd(cell);
+          }
+        } else if (cell.dataset.raw !== text) {
+          paintCell(view, cell, text, false);
+        }
       });
     });
     return true;
@@ -254,7 +289,14 @@ export class TableWidget extends WidgetType {
     const row = Number(cell.dataset.row);
     const column = Number(cell.dataset.col);
     const text = (cell.textContent ?? "").replace(/\u00a0/g, " ");
-    this.apply(view, found.range, setCell(found.model, row, column, text));
+    cell.dataset.raw = text;
+    // 標記這次文件變動來自正在輸入的儲存格，updateDOM 看到就不會去動它
+    wrap.dataset.committing = "1";
+    try {
+      this.apply(view, found.range, setCell(found.model, row, column, text));
+    } finally {
+      delete wrap.dataset.committing;
+    }
   }
 
   private onKeyDown(view: EditorView, wrap: HTMLElement, event: KeyboardEvent) {

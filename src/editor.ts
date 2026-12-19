@@ -38,6 +38,7 @@ import {
 import { tags as t } from "@lezer/highlight";
 
 import { blockPreview } from "./block-preview";
+import { emojiCompletion, languageCompletion } from "./completions";
 import { imagePaste } from "./images";
 import {
   type DocumentContext,
@@ -112,6 +113,8 @@ const language = (syntax: SyntaxSettings) => [
     codeLanguages: languages,
     extensions: markdownExtensions(syntax),
   }),
+  markdownLanguage.data.of({ autocomplete: emojiCompletion }),
+  markdownLanguage.data.of({ autocomplete: languageCompletion }),
   syntaxFacet.of(syntax),
 ];
 
