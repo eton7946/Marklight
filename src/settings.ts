@@ -16,6 +16,9 @@ export interface Settings {
   folder: string | null;
   /** 停止輸入幾秒後自動存檔（只對已經存過檔的文件）。 */
   autoSave: boolean;
+  /** 最近開啟的檔案與資料夾，最新的在前。 */
+  recentFiles: string[];
+  recentFolders: string[];
   /** 自訂的快捷鍵：指令代號 → CodeMirror 按鍵寫法；空字串代表停用。 */
   keys: Record<string, string>;
 }
@@ -31,6 +34,8 @@ export const defaultSettings = (): Settings => ({
   typewriterMode: false,
   folder: null,
   autoSave: false,
+  recentFiles: [],
+  recentFolders: [],
   keys: {},
 });
 
@@ -52,6 +57,11 @@ export function mergeSettings(saved: unknown): Settings {
   if (typeof s.typewriterMode === "boolean") settings.typewriterMode = s.typewriterMode;
   if (typeof s.folder === "string" && s.folder !== "") settings.folder = s.folder;
   if (typeof s.autoSave === "boolean") settings.autoSave = s.autoSave;
+  for (const key of ["recentFiles", "recentFolders"] as const) {
+    if (Array.isArray(s[key])) {
+      settings[key] = s[key].filter((item): item is string => typeof item === "string").slice(0, 20);
+    }
+  }
   if (typeof s.keys === "object" && s.keys !== null && !Array.isArray(s.keys)) {
     for (const [id, key] of Object.entries(s.keys)) {
       if (typeof key === "string") settings.keys[id] = key;

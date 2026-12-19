@@ -50,6 +50,7 @@ import {
   markdownExtensions,
   syntaxFacet,
 } from "./markdown-ext";
+import { htmlPaste } from "./paste";
 import { zhTW } from "./phrases";
 import { tableKeymap } from "./table-widget";
 import { focusMode, typewriterMode } from "./view-modes";
@@ -146,6 +147,7 @@ export function createEditorState(options: EditorOptions): EditorState {
       contextCompartment.of(documentContext.of(options.context)),
       linkClick,
       imagePaste,
+      htmlPaste,
       modeCompartment.of(modeExtensions[options.mode]),
       languageCompartment.of(language(options.syntax)),
       keymap.of([

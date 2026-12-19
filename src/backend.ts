@@ -78,3 +78,12 @@ export interface Draft extends DocumentData {
 export const writeDraft = (draft: Draft) => invoke<void>("write_draft", { draft });
 export const readDraft = () => invoke<Draft | null>("read_draft");
 export const clearDraft = () => invoke<void>("clear_draft");
+
+export const createFile = (dir: string, name: string) =>
+  invoke<string>("create_file", { dir, name });
+export const createDirectory = (dir: string, name: string) =>
+  invoke<string>("create_directory", { dir, name });
+export const renamePath = (path: string, newName: string) =>
+  invoke<string>("rename_path", { path, newName });
+/** 移到資源回收筒。 */
+export const trashPath = (path: string) => invoke<void>("trash_path", { path });

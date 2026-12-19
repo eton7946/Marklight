@@ -24,6 +24,8 @@ describe("mergeSettings", () => {
       typewriterMode: true,
       folder: "C:\\notes",
       autoSave: true,
+      recentFiles: ["C:\\notes\\a.md"],
+      recentFolders: ["C:\\notes"],
       keys: { bold: "Mod-Shift-b", focus: "" },
     };
     expect(mergeSettings(saved)).toEqual(saved);
@@ -37,6 +39,8 @@ describe("mergeSettings", () => {
       focusMode: 1,
       folder: "",
       autoSave: "yes",
+      recentFiles: "a.md",
+      recentFolders: [1, null, {}],
       keys: { bold: 5, italic: null },
       extra: "x",
     });

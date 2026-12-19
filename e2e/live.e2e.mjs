@@ -88,6 +88,13 @@ await page.addInitScript(({ text, coreHtml }) => {
   window.__draftCleared = 0;
   window.__saveCount = 0;
   window.__previewFlags = [];
+  window.__messages = [];
+  window.__trashed = [];
+  const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
+  const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+  const sortEntries = (list) =>
+    list.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, "en"));
+  const exists = (dir, name) => (tree[dir] ?? []).some((entry) => entry.name === name);
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },
@@ -114,9 +121,36 @@ await page.addInitScript(({ text, coreHtml }) => {
         case "list_directory":
           if (!tree[args.path]) throw "找不到資料夾";
           return tree[args.path];
+        case "create_file":
+        case "create_directory": {
+          const isDir = cmd === "create_directory";
+          const name = isDir || args.name.includes(".") ? args.name : `${args.name}.md`;
+          if (exists(args.dir, name)) throw `已經有同名的項目：${name}`;
+          const path = `${args.dir}/${name}`;
+          sortEntries(tree[args.dir]).push({ name, path, isDir });
+          sortEntries(tree[args.dir]);
+          if (isDir) tree[path] = [];
+          return path;
+        }
+        case "rename_path": {
+          const dir = parentOf(args.path);
+          if (exists(dir, args.newName)) throw `已經有同名的項目：${args.newName}`;
+          const entry = tree[dir].find((item) => item.path === args.path);
+          entry.name = args.newName;
+          entry.path = `${dir}/${args.newName}`;
+          sortEntries(tree[dir]);
+          return entry.path;
+        }
+        case "trash_path": {
+          const dir = parentOf(args.path);
+          tree[dir] = tree[dir].filter((item) => item.path !== args.path);
+          window.__trashed.push(nameOf(args.path));
+          return null;
+        }
         case "plugin:dialog|open":
           return args.options?.directory ? "/notes" : null;
         case "plugin:dialog|message":
+          window.__messages.push(args.message);
           // 「放棄修改？」一律回答放棄
           return args.buttons?.OkCancelCustom?.[0] ?? args.buttons?.ok ?? "放棄修改";
         case "write_draft":
@@ -480,7 +514,7 @@ try {
   assert.equal((await page.locator("#files").innerText()).trim(), "尚未開啟資料夾");
   await page.locator('[data-action="openFolder"]').click();
   await page.waitForSelector(".tree-item");
-  assert.equal(await page.locator(".tree-root").innerText(), "notes");
+  assert.equal(await page.locator(".tree-root-name").innerText(), "notes");
   assert.deepEqual(await page.locator(".tree-item").allInnerTexts(), [
     "子資料夾",
     "other.md",
@@ -586,7 +620,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "sepia");
   assert.equal(await page.locator(".ml-focus-mode").count(), 1, "專注模式保留");
   assert.equal(await page.locator(".ml-typewriter-mode").count(), 0);
-  assert.equal(await page.locator(".tree-root").innerText(), "notes", "記得上次的資料夾");
+  assert.equal(await page.locator(".tree-root-name").innerText(), "notes", "記得上次的資料夾");
   assert.equal(
     await page.locator(".ml-h1").first().evaluate((el) => getComputedStyle(el).letterSpacing),
     "3px",
@@ -629,7 +663,7 @@ try {
 
   // ---- 階段 5：匯出 ----
   await page.evaluate(() => (window.__useCoreHtml = true));
-  await page.locator(".menu summary").click();
+  await page.locator(".menu summary", { hasText: "匯出" }).click();
   await page.locator('[data-action="exportHtml"]').click();
   await page.waitForFunction(() => window.__savedPath === "/notes/匯出.html", null, { timeout: 60000 });
   const exported = await page.evaluate(() => window.__saved);
@@ -658,7 +692,7 @@ try {
   await standalone.close();
 
   // PDF：排版放進列印區域並呼叫系統列印
-  await page.locator(".menu summary").click();
+  await page.locator(".menu summary", { hasText: "匯出" }).click();
   await page.locator('[data-action="exportPdf"]').click();
   await page.waitForFunction(() => window.__printed === 1, null, { timeout: 60000 });
   assert.equal(await page.locator("#print-root").isVisible(), false, "列印區域平常看不到");
@@ -764,6 +798,131 @@ try {
     document.querySelector(".cm-content")?.innerText.includes("另一份文件"),
   );
 
+  // ---- 檔案樹：新增、改名、刪除 ----
+  const treeNames = () => page.locator("#files .tree-item").allInnerTexts();
+  await page.locator(".tree-action", { hasText: "＋文件" }).click();
+  await page.locator(".tree-input").fill("新筆記");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.title.startsWith("新筆記.md"));
+  assert.ok((await treeNames()).includes("新筆記.md"), "新增的文件出現在檔案樹並直接開啟");
+  assert.equal(await page.locator(".tree-file.active").innerText(), "新筆記.md");
+
+  // 在新文件裡打字（未儲存），再改名：內容與未儲存狀態都要留著
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("改名前打的字");
+  await page.locator(".tree-file", { hasText: "新筆記.md" }).click({ button: "right" });
+  assert.deepEqual(await page.locator(".context-menu button").allInnerTexts(), [
+    "新增文件",
+    "新增資料夾",
+    "重新命名",
+    "移到資源回收筒",
+    "重新整理",
+  ]);
+  await page.locator(".context-menu button", { hasText: "重新命名" }).click();
+  const renameInput = page.locator(".tree-input");
+  assert.equal(await renameInput.inputValue(), "新筆記.md");
+  assert.deepEqual(
+    await renameInput.evaluate((el) => [el.selectionStart, el.selectionEnd]),
+    [0, 3],
+    "預先選取檔名（不含副檔名）",
+  );
+  await renameInput.fill("改名後.md");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.title.startsWith("● 改名後.md"));
+  assert.equal(await page.locator(".tree-file.active").innerText(), "改名後.md");
+  assert.ok((await save()).includes("改名前打的字"), "改名後內容還在");
+  assert.equal(await page.evaluate(() => window.__savedPath), "/notes/改名後.md", "之後存檔存到新的路徑");
+
+  // 改成已經存在的名稱：顯示錯誤，檔案不動
+  await page.evaluate(() => (window.__messages = []));
+  await page.locator(".tree-file", { hasText: "改名後.md" }).focus();
+  await page.keyboard.press("F2");
+  await page.locator(".tree-input").fill("other.md");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.__messages.length === 1);
+  assert.ok((await page.evaluate(() => window.__messages[0])).includes("已經有同名的項目"));
+  assert.ok((await treeNames()).includes("改名後.md"));
+
+  // Esc 取消改名
+  await page.locator(".tree-file", { hasText: "改名後.md" }).focus();
+  await page.keyboard.press("F2");
+  await page.locator(".tree-input").fill("不要改");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".tree-input"));
+  assert.ok(!(await treeNames()).includes("不要改"));
+
+  // 在子資料夾裡新增資料夾
+  await page.locator(".tree-dir", { hasText: "子資料夾" }).click({ button: "right" });
+  await page.locator(".context-menu button", { hasText: "新增資料夾" }).click();
+  await page.locator(".tree-input").fill("更深一層");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".tree-dir >> text=更深一層");
+
+  // 把開著的文件移到資源回收筒：先確認，之後回到空白文件
+  await page.locator(".tree-file", { hasText: "改名後.md" }).click({ button: "right" });
+  await page.locator(".context-menu button", { hasText: "移到資源回收筒" }).click();
+  await page.waitForFunction(() => window.__trashed.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.__trashed), ["改名後.md"]);
+  assert.ok(
+    (await page.evaluate(() => window.__messages.at(-1))).startsWith("要把「改名後.md」移到資源回收筒嗎？"),
+    "刪除前會確認",
+  );
+  await page.waitForFunction(() => document.title.startsWith("未命名"));
+  assert.ok(!(await treeNames()).includes("改名後.md"));
+
+  // ---- 最近開啟 ----
+  await page.locator(".menu summary", { hasText: "最近" }).click();
+  const recentNames = () => page.locator(".recent-open").evaluateAll((els) => els.map((el) => el.firstChild.textContent));
+  await page.waitForSelector(".recent-open");
+  const recent = await recentNames();
+  assert.ok(!recent.includes("改名後.md") && !recent.includes("新筆記.md"), "刪掉的檔案不留在最近開啟");
+  assert.deepEqual(recent.slice(0, 3), ["other.md", "網頁語法.md", "sample.md"], "最近開的排最前面");
+  assert.equal(recent.at(-1), "notes", "最近的資料夾");
+  // 兩個不同資料夾的 sample.md 都列出來，靠底下的位置區分
+  const samples = page.locator(".recent-row", { hasText: "sample.md" });
+  assert.deepEqual(await samples.locator("small").allInnerTexts(), ["tmp", "notes"]);
+  await samples.first().locator(".recent-remove").click();
+  assert.equal(await samples.count(), 1, "可以從清單移除");
+  await page.locator(".recent-open", { hasText: "other.md" }).click();
+  await page.waitForFunction(() => document.title.startsWith("other.md"));
+  assert.equal(await page.locator(".menu[open]").count(), 0);
+
+  // ---- 貼上網頁內容 ----
+  const pasteHtml = (html, plain) =>
+    page.evaluate(
+      ({ html, plain }) => {
+        const data = new DataTransfer();
+        data.setData("text/html", html);
+        data.setData("text/plain", plain);
+        document
+          .querySelector(".cm-content")
+          .dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      },
+      { html, plain },
+    );
+  await clickText("第三段");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await pasteHtml(
+    '<h3>貼上的標題</h3><p>有<b>粗體</b>和<a href="https://example.com/p">連結</a></p><ul><li>一</li><li>二</li></ul>',
+    "貼上的標題\n有粗體和連結\n一\n二",
+  );
+  text = await save();
+  assert.ok(
+    text.includes("### 貼上的標題\n\n有**粗體**和[連結](https://example.com/p)\n\n- 一\n- 二"),
+    `網頁內容轉成 Markdown：${text.slice(-120)}`,
+  );
+  // 從程式編輯器複製的內容（只有樣式）照純文字貼上
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await pasteHtml('<div style="color:#333"><span style="color:#00f">let</span> a = b * c;</div>', "let a = b * c;");
+  text = await save();
+  assert.ok(text.includes("\nlet a = b * c;"), `沒有結構的內容不轉換、不跳脫：${text.slice(-60)}`);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+
   // ---- 階段 6：草稿、自動儲存 ----
   await clickText("第二段");
   await page.keyboard.press("End");
@@ -771,6 +930,13 @@ try {
     window.__drafts = [];
     window.__draftCleared = 0;
     window.__previewFlags = [];
+  window.__messages = [];
+  window.__trashed = [];
+  const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
+  const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+  const sortEntries = (list) =>
+    list.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, "en"));
+  const exists = (dir, name) => (tree[dir] ?? []).some((entry) => entry.name === name);
   });
   await page.keyboard.type("，還沒存檔");
   await page.waitForFunction(() => window.__drafts.length === 1, null, { timeout: 5000 });

@@ -16,7 +16,7 @@ import {
   setViewModes,
 } from "./editor";
 import { exportTitle, htmlDocument, prepareExportBody, stagePrint } from "./export";
-import { FileTree } from "./file-tree";
+import { FileTree, baseName, isWithin, rebasePath } from "./file-tree";
 import { formatCommands } from "./format";
 import { insertImages } from "./images";
 import { effectiveKeys, findConflict, formatKey, keyFromEvent, withKey } from "./keys";
@@ -30,6 +30,7 @@ import {
 } from "./paths";
 import type { DocumentContext } from "./live-preview";
 import { renderMath } from "./math";
+import { addRecent, describeRecent, removeRecent } from "./recent";
 import { type Theme, loadSettings, saveSettings } from "./settings";
 import { insertTable } from "./table-widget";
 import type { Heading, LineEnding } from "./backend";
@@ -144,6 +145,25 @@ function keyBindings(): KeyBinding[] {
     .filter((c) => keys.get(c.id))
     .map((c) => ({ key: keys.get(c.id)!, run: c.run }));
 }
+
+// 焦點不在編輯區（例如剛在檔案樹點了東西）時，存檔、開檔這些應用程式層級的快捷鍵
+// 仍然要有作用。格式指令不算：那是對編輯區的選取範圍下的。
+document.addEventListener("keydown", (event) => {
+  const target = event.target as HTMLElement;
+  if (
+    event.defaultPrevented ||
+    target.closest(".cm-editor, dialog, input, textarea, select, [contenteditable=true]")
+  ) {
+    return;
+  }
+  const key = keyFromEvent(event, isMac);
+  if (!key) return;
+  const formatIds = new Set(formatCommands.map((c) => c.id));
+  const commands = appCommands();
+  const keys = effectiveKeys(commands, settings.keys);
+  const command = commands.find((c) => !formatIds.has(c.id) && keys.get(c.id) === key);
+  if (command?.run?.(view)) event.preventDefault();
+});
 
 function viewModes() {
   return { focus: settings.focusMode, typewriter: settings.typewriterMode };
@@ -375,8 +395,12 @@ async function openPath(path: string) {
     const opened = await backend.openDocument(path);
     await dropDraft();
     loadIntoEditor(opened.text, opened.path, opened.lineEnding, opened.bom);
+    rememberFile(opened.path);
     setStatus("");
   } catch (err) {
+    // 開不了的檔案（多半是被搬走或刪掉）不必留在最近開啟的清單裡
+    settings.recentFiles = removeRecent(settings.recentFiles, path);
+    saveSettings(settings);
     await message(String(err), { title: "無法開啟檔案", kind: "error" });
   }
 }
@@ -506,6 +530,147 @@ const fileTree = new FileTree({
   container: els.files,
   listDirectory: backend.listDirectory,
   onOpen: (path) => void openWithConfirm(path),
+  createFile: backend.createFile,
+  createDirectory: backend.createDirectory,
+  rename: backend.renamePath,
+  trash: backend.trashPath,
+  confirmTrash: (entry) => {
+    const affectsOpen = doc.path !== null && isWithin(doc.path, entry.path);
+    const what = entry.isDir ? `資料夾「${entry.name}」和裡面所有的內容` : `「${entry.name}」`;
+    const warning =
+      affectsOpen && isDirty() ? "\n\n目前開啟的文件在裡面，尚未儲存的修改會一併消失。" : "";
+    return ask(`要把${what}移到資源回收筒嗎？${warning}`, {
+      title: "Marklight",
+      kind: "warning",
+      okLabel: "移到資源回收筒",
+      cancelLabel: "取消",
+    });
+  },
+  onRenamed: (oldPath, newPath) => {
+    renameRecent(oldPath, newPath);
+    // 目前開啟的文件（或它所在的資料夾）被改名：跟著換路徑，內容與未儲存狀態不變
+    if (doc.path === null || !isWithin(doc.path, oldPath)) return;
+    doc.path = rebasePath(doc.path, oldPath, newPath);
+    setDocumentContext(view, editorContext());
+    fileTree.setActive(doc.path);
+    updateTitle();
+    if (isDirty()) scheduleSafetyNet();
+  },
+  onTrashed: (path) => {
+    forgetRecent(path);
+    if (doc.path === null || !isWithin(doc.path, path)) return;
+    // 目前開啟的文件被丟進回收筒：回到空白的新文件
+    void dropDraft();
+    loadIntoEditor("", null, "lf", false);
+    setStatus(`已把 ${baseName(path)} 移到資源回收筒`);
+  },
+  onError: (text) => void message(text, { title: "檔案操作失敗", kind: "error" }),
+});
+
+// 切回視窗時重新讀取資料夾：別的程式可能新增或刪除了檔案
+window.addEventListener("focus", () => {
+  if (fileTree.rootPath !== null && !els.files.querySelector(".tree-input")) {
+    void fileTree.refresh();
+  }
+});
+
+// ---- 最近開啟 ------------------------------------------------------------
+
+const RECENT_FILES = 10;
+const RECENT_FOLDERS = 5;
+const recentMenu = $("recent-items");
+
+function rememberFile(path: string) {
+  settings.recentFiles = addRecent(settings.recentFiles, path, RECENT_FILES);
+  saveSettings(settings);
+}
+
+function rememberFolder(path: string) {
+  settings.recentFolders = addRecent(settings.recentFolders, path, RECENT_FOLDERS);
+  saveSettings(settings);
+}
+
+function forgetRecent(path: string) {
+  settings.recentFiles = settings.recentFiles.filter((item) => !isWithin(item, path));
+  settings.recentFolders = settings.recentFolders.filter((item) => !isWithin(item, path));
+  saveSettings(settings);
+}
+
+function renameRecent(oldPath: string, newPath: string) {
+  settings.recentFiles = settings.recentFiles.map((item) => rebasePath(item, oldPath, newPath));
+  settings.recentFolders = settings.recentFolders.map((item) => rebasePath(item, oldPath, newPath));
+  saveSettings(settings);
+}
+
+/** 每次打開選單時重畫，內容才是最新的。 */
+function renderRecentMenu() {
+  const section = (title: string, paths: string[], open: (path: string) => void) => {
+    if (paths.length === 0) return [];
+    const heading = document.createElement("div");
+    heading.className = "menu-heading";
+    heading.textContent = title;
+    return [
+      heading,
+      ...paths.map((path) => {
+        const { name, location } = describeRecent(path);
+        const row = document.createElement("div");
+        row.className = "recent-row";
+
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "recent-open";
+        item.title = path;
+        item.append(name);
+        if (location) {
+          const where = document.createElement("small");
+          where.textContent = location;
+          item.append(where);
+        }
+        item.addEventListener("click", () => {
+          recentMenu.closest("details")?.removeAttribute("open");
+          open(path);
+        });
+
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "recent-remove";
+        remove.textContent = "×";
+        remove.title = "從清單移除";
+        remove.addEventListener("click", () => {
+          settings.recentFiles = removeRecent(settings.recentFiles, path);
+          settings.recentFolders = removeRecent(settings.recentFolders, path);
+          saveSettings(settings);
+          renderRecentMenu();
+        });
+        row.append(item, remove);
+        return row;
+      }),
+    ];
+  };
+
+  const rows = [
+    ...section("檔案", settings.recentFiles, (path) => void openWithConfirm(path)),
+    ...section("資料夾", settings.recentFolders, (path) => void openRecentFolder(path)),
+  ];
+  if (rows.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "menu-heading";
+    empty.textContent = "還沒有紀錄";
+    rows.push(empty);
+  }
+  recentMenu.replaceChildren(...rows);
+}
+
+async function openRecentFolder(path: string) {
+  if (await showFolder(path)) return;
+  // 資料夾已經不在了：從清單拿掉並告知
+  forgetRecent(path);
+  await fileTree.setRoot(null);
+  await message(`找不到資料夾：\n${path}`, { title: "無法開啟", kind: "error" });
+}
+
+recentMenu.closest("details")!.addEventListener("toggle", (event) => {
+  if ((event.target as HTMLDetailsElement).open) renderRecentMenu();
 });
 
 function showTab(tab: "files" | "outline") {
@@ -520,7 +685,7 @@ async function showFolder(path: string, remember = true) {
   fileTree.setActive(doc.path);
   if (ok && remember) {
     settings.folder = path;
-    saveSettings(settings);
+    rememberFolder(path);
   }
   showTab("files");
   els.workspace.classList.remove("hide-sidebar");
@@ -554,6 +719,7 @@ async function writeTo(path: string, options: { quiet?: boolean } = {}): Promise
   }
   if (doc.path !== path) {
     doc.path = path;
+    rememberFile(path);
     setDocumentContext(view, editorContext());
     // 另存新檔可能在檔案樹裡多出一個檔案
     void fileTree.refresh().then(() => fileTree.setActive(path));
