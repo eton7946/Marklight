@@ -8,12 +8,15 @@
    - `src-tauri/tauri.conf.json` → `version`
 2. 執行 `node scripts/check-version.mjs` 確認一致（CI 也會檢查）。
 3. 合併進 `main`，等 CI 通過。
-4. 打 tag 並推送：
+4. 觸發發佈，兩種方式擇一：
+   - 打 tag 並推送：
 
-   ```bash
-   git tag v0.2.0
-   git push origin v0.2.0
-   ```
+     ```bash
+     git tag v0.2.0
+     git push origin v0.2.0
+     ```
+
+   - 或在 GitHub 的 Actions 頁面選 `Release` → `Run workflow`，填入 `v0.2.0`。這種方式下 tag 會等到草稿發佈時才建立。
 
 5. `Release` workflow 會建置 Windows、macOS（Apple Silicon）、Linux 的安裝檔，並建立一個**草稿** Release。
 6. 到 GitHub 的 Releases 頁面下載安裝檔試裝，沒問題再按「Publish release」。
