@@ -286,14 +286,21 @@ async function refreshAnalysis() {
   const result = await backend.analyze(currentText(), settings.syntax, previewVisible);
   if (seq !== analyzeSeq) return; // 已有更新的請求，丟棄舊結果
 
-  // HTML 由 Rust 核心產生，原始 HTML 與危險連結已在核心跳脫。
-  els.preview.innerHTML = result.html;
-  for (const el of els.preview.querySelectorAll<HTMLElement>("[data-math-style]")) {
+  // HTML 由 Rust 核心產生並已消毒。放進頁面前再拿掉 id 與 name：
+  // 標題的錨點（例如「# settings」）可能和介面元素的 id 相同而互相干擾。
+  const holder = document.createElement("template");
+  holder.innerHTML = result.html;
+  for (const el of holder.content.querySelectorAll("[id], [name]")) {
+    el.removeAttribute("id");
+    el.removeAttribute("name");
+  }
+  for (const el of holder.content.querySelectorAll<HTMLElement>("[data-math-style]")) {
     el.innerHTML = renderMath(
       (el.textContent ?? "").trim(),
       el.dataset.mathStyle === "display",
     );
   }
+  els.preview.replaceChildren(holder.content);
   renderOutline(result.outline);
   const { words, characters, lines } = result.wordCount;
   els.count.textContent = `${words} 字詞 · ${characters} 字元 · ${lines} 行`;

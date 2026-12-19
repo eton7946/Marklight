@@ -139,3 +139,72 @@ describe("註腳", () => {
     expect(nodes("```\n[^1]: x\n```", "FootnoteLabel")).toEqual([]);
   });
 });
+
+describe("YAML front matter", () => {
+  it("文件開頭的區塊，內容不當成 Markdown", () => {
+    const src = "---\ntitle: 測試\ntags: [a, b]\n# 不是標題\n---\n\n# 真的標題";
+    expect(nodes(src, "FrontMatter")).toEqual(["---\ntitle: 測試\ntags: [a, b]\n# 不是標題\n---"]);
+    expect(nodes(src, "ATXHeading1")).toEqual(["# 真的標題"]);
+    expect(nodes(src, "HorizontalRule")).toEqual([]);
+    expect(nodes(src, "SetextHeading2")).toEqual([]);
+  });
+
+  it("也接受用 ... 結尾", () => {
+    expect(nodes("---\na: 1\n...\n\n內文", "FrontMatter")).toEqual(["---\na: 1\n..."]);
+  });
+
+  it("不在第一行就只是分隔線", () => {
+    const src = "內文\n\n---\na: 1\n---";
+    expect(nodes(src, "FrontMatter")).toEqual([]);
+  });
+
+  it("沒有結尾時不算", () => {
+    const src = "---\n\n內文 *斜體*";
+    expect(nodes(src, "FrontMatter")).toEqual([]);
+    expect(nodes(src, "HorizontalRule")).toEqual(["---"]);
+    expect(nodes(src, "Emphasis")).toEqual(["*斜體*"]);
+  });
+
+  it("空的 front matter", () => {
+    expect(nodes("---\n---\n\n內文", "FrontMatter")).toEqual(["---\n---"]);
+  });
+});
+
+describe("front matter 的增量解析", () => {
+  const names = (state: EditorState) => {
+    const found: string[] = [];
+    ensureSyntaxTree(state, state.doc.length, 5000)!.iterate({
+      enter: (ref) => {
+        if (ref.node.parent?.name === "Document") found.push(ref.name);
+      },
+    });
+    return found;
+  };
+  const create = (doc: string) => {
+    const state = EditorState.create({
+      doc,
+      extensions: [
+        markdown({
+          base: markdownLanguage,
+          extensions: markdownExtensions({ inlineMath: false, highlight: false }),
+        }),
+      ],
+    });
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    return state;
+  };
+
+  it("後來才補上結尾的 ---，開頭會重新判斷成 front matter", () => {
+    let state = create("---\ntitle: x\n\n內文很長".padEnd(4000, "。") + "\n");
+    expect(names(state)[0]).toBe("HorizontalRule");
+    state = state.update({ changes: { from: 13, insert: "---\n" } }).state;
+    expect(names(state)[0]).toBe("FrontMatter");
+  });
+
+  it("刪掉結尾的 --- 之後變回一般內容", () => {
+    let state = create("---\ntitle: x\n---\n\n" + "內文\n\n".repeat(500));
+    expect(names(state)[0]).toBe("FrontMatter");
+    state = state.update({ changes: { from: 13, to: 17 } }).state;
+    expect(names(state)[0]).toBe("HorizontalRule");
+  });
+});

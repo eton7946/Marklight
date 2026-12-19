@@ -55,9 +55,9 @@ pub(crate) fn comrak_options(syntax: &SyntaxOptions) -> Options<'static> {
 
     o.parse.smart = syntax.smart_punctuation;
 
-    // 原始 HTML 一律跳脫，之後做完消毒白名單再開放。
-    o.render.r#unsafe = false;
-    o.render.escape = true;
+    // 原始 HTML 照原樣輸出，render_html 最後會整份過一次白名單消毒。
+    o.render.r#unsafe = true;
+    o.render.escape = false;
     o.render.sourcepos = true;
     o.render.tasklist_classes = true;
 
@@ -85,7 +85,7 @@ pub fn render_html(markdown: &str, syntax: &SyntaxOptions) -> String {
 
     let mut out = String::new();
     format_html(root, &options, &mut out).expect("寫入 String 不會失敗");
-    out
+    crate::sanitize::sanitize_html(&out)
 }
 
 #[cfg(test)]
@@ -106,10 +106,22 @@ mod tests {
     }
 
     #[test]
-    fn raw_html_is_escaped() {
-        let out = html("<script>alert(1)</script>\n\n[x](javascript:alert(1))");
-        assert!(!out.contains("<script>"));
+    fn raw_html_is_sanitized() {
+        let out = html(
+            "<script>alert(1)</script>\n\n[x](javascript:alert(1))\n\n\
+             這是<u>底線</u>與<span style=\"color: red; position: fixed\">紅字</span>\n\n\
+             <img src=\"a.png\" width=\"200\" onerror=\"alert(1)\">\n\n\
+             <div style=\"page-break-after: always\"></div>\n",
+        );
+        assert!(!out.contains("<script"));
+        assert!(!out.contains("alert(1)"));
         assert!(!out.contains("javascript:"));
+        assert!(!out.contains("onerror"));
+        assert!(!out.contains("position"));
+        assert!(out.contains("<u>底線</u>"));
+        assert!(out.contains("<span style=\"color: red\">紅字</span>"));
+        assert!(out.contains("width=\"200\""));
+        assert!(out.contains("page-break-after: always"));
     }
 
     #[test]

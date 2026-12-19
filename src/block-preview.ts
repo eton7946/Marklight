@@ -13,7 +13,10 @@ import {
 } from "@codemirror/view";
 
 import { cachedDiagram, renderDiagram } from "./diagram";
+import { type DocumentContext, documentContext } from "./live-preview";
 import { renderMath, texOf } from "./math";
+import { classifyLink, resolveLocalPath } from "./paths";
+import { sanitizeHtml } from "./sanitize";
 import { TableWidget } from "./table-widget";
 
 class MathBlockWidget extends WidgetType {
@@ -117,6 +120,76 @@ class DiagramWidget extends WidgetType {
             : first.to;
         view.focus();
         view.dispatch({ selection: { anchor: target }, scrollIntoView: true });
+      });
+    }
+    return el;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/** 整塊的原始 HTML：消毒後直接渲染。 */
+class HtmlBlockWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly preview: boolean,
+    readonly context: DocumentContext,
+  ) {
+    super();
+  }
+
+  eq(other: HtmlBlockWidget) {
+    return (
+      other.source === this.source &&
+      other.preview === this.preview &&
+      other.context.path === this.context.path
+    );
+  }
+
+  toDOM(view: EditorView) {
+    const el = document.createElement("div");
+    el.className = this.preview ? "ml-html-block ml-html-preview" : "ml-html-block";
+    el.innerHTML = sanitizeHtml(this.source);
+
+    // 本機的圖片、影片路徑換成 WebView 載得到的網址
+    for (const media of el.querySelectorAll("img[src], video[src], audio[src], source[src]")) {
+      const src = media.getAttribute("src")!;
+      if (/^(https?:|data:|blob:)/i.test(src)) continue;
+      const local = resolveLocalPath(src, this.context.path);
+      if (local) media.setAttribute("src", this.context.toAssetUrl(local));
+      else media.removeAttribute("src");
+    }
+    if (el.childNodes.length === 0 || (el.textContent === "" && !el.querySelector("img,video,audio,iframe,hr,table,svg"))) {
+      el.classList.add("ml-html-empty");
+      // 例如分頁符號 <div style="page-break-after: always">：畫面上沒有內容，給一個看得到的記號
+      el.dataset.label = /page-break|break-(before|after)/i.test(this.source)
+        ? "分頁符號"
+        : "HTML（沒有可顯示的內容）";
+    }
+
+    // 連結不能讓 WebView 自己跳頁：交給應用程式用系統瀏覽器開啟
+    el.addEventListener("click", (event) => {
+      const link = (event.target as HTMLElement).closest("a");
+      if (!link) return;
+      event.preventDefault();
+      const target = classifyLink(link.getAttribute("href") ?? "");
+      if (target.kind === "external") this.context.openExternal(target.url);
+    });
+
+    if (!this.preview) {
+      el.title = "點擊空白處以編輯 HTML";
+      el.addEventListener("mousedown", (event) => {
+        // 影片控制列、展開箭頭、連結照常運作，點其他地方才進入編輯
+        if ((event.target as HTMLElement).closest("a, summary, video, audio, iframe")) return;
+        event.preventDefault();
+        const from = view.posAtDOM(el);
+        view.focus();
+        view.dispatch({
+          selection: { anchor: view.state.doc.lineAt(from).to },
+          scrollIntoView: true,
+        });
       });
     }
     return el;
@@ -280,6 +353,17 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
         sourceOrWidget(from, to, "ml-math-source", (p) => new MathBlockWidget(source, p));
         return false;
       }
+      if (name === "HTMLBlock") {
+        const source = state.sliceDoc(from, to);
+        const context = state.facet(documentContext);
+        sourceOrWidget(
+          from,
+          to,
+          "ml-html-source",
+          (p) => new HtmlBlockWidget(source, p, context),
+        );
+        return false;
+      }
       if (name === "FencedCode") {
         const code = mermaidSource(state, ref.node);
         if (code !== null) {
@@ -302,7 +386,7 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
         return false;
       }
       // 其餘的葉節點區塊不用往下找
-      return !/^(CodeBlock|HTMLBlock)$/.test(name);
+      return !/^(CodeBlock|CommentBlock|FrontMatter|ProcessingInstructionBlock)$/.test(name);
     },
   });
 
@@ -325,7 +409,8 @@ export const blockPreview = StateField.define<DecorationSet>({
     if (
       tr.docChanged ||
       tr.selection ||
-      syntaxTree(tr.state) !== syntaxTree(tr.startState)
+      syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
+      tr.state.facet(documentContext) !== tr.startState.facet(documentContext)
     ) {
       return buildBlockDecorations(tr.state);
     }

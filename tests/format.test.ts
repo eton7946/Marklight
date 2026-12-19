@@ -54,6 +54,17 @@ describe("toggleWrap", () => {
   });
 });
 
+describe("toggleWrap：前後標記不同（底線）", () => {
+  const underline = toggleWrap("<u>", "</u>");
+
+  it("包住、取消、空選取", () => {
+    expect(run(underline, "這是[重點]喔")).toBe("這是<u>[重點]</u>喔");
+    expect(run(underline, "這是<u>[重點]</u>喔")).toBe("這是[重點]喔");
+    expect(run(underline, "這是[<u>重點</u>]喔")).toBe("這是[重點]喔");
+    expect(run(underline, "文字|")).toBe("文字<u>|</u>");
+  });
+});
+
 describe("setHeading", () => {
   it("一般段落變標題", () => {
     expect(run(setHeading(2), "標|題")).toBe("## 標|題");

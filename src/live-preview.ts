@@ -19,6 +19,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { syntaxFacet } from "./markdown-ext";
 import { renderMath, texOf } from "./math";
 import { classifyLink, resolveLocalPath, slugify } from "./paths";
+import { INLINE_TAGS, inlineTagStyle, parseTag, safeDimension } from "./sanitize";
 
 /** 編輯器需要的外部資訊與能力，由應用程式注入，測試時可以換成假的。 */
 export interface DocumentContext {
@@ -235,11 +236,19 @@ class ImageWidget extends WidgetType {
   constructor(
     readonly src: string,
     readonly alt: string,
+    /** 來自 <img width height> 的尺寸，已驗證過只含數字、px 或百分比。 */
+    readonly width: string | null = null,
+    readonly height: string | null = null,
   ) {
     super();
   }
   eq(other: ImageWidget) {
-    return other.src === this.src && other.alt === this.alt;
+    return (
+      other.src === this.src &&
+      other.alt === this.alt &&
+      other.width === this.width &&
+      other.height === this.height
+    );
   }
   toDOM() {
     const img = document.createElement("img");
@@ -247,8 +256,30 @@ class ImageWidget extends WidgetType {
     img.src = this.src;
     img.alt = this.alt;
     img.title = this.alt;
+    if (this.width) img.style.width = this.width;
+    if (this.height) img.style.height = this.height;
     return img;
   }
+}
+
+class BreakWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "ml-html-br";
+    el.append(document.createElement("br"));
+    return el;
+  }
+}
+
+/** 圖片位置 → 可以載入的網址；本機路徑無法解析（文件還沒存檔）時回傳 null。 */
+function imageUrl(state: EditorState, raw: string): string | null {
+  if (/^(https?:|data:image\/)/i.test(raw)) return raw;
+  const context = state.facet(documentContext);
+  const local = resolveLocalPath(raw, context.path);
+  return local ? context.toAssetUrl(local) : null;
 }
 
 function isMermaid(state: EditorState, node: SyntaxNode): boolean {
@@ -289,6 +320,8 @@ export function buildDecorations(
   const tree = syntaxTree(state);
 
   const definedLabels = () => referenceLabels(state);
+  /** 已經和開始標籤配對處理過的結束標籤位置。 */
+  const handledTags = new Set<number>();
 
   const lineClass = (from: number, to: number, cls: string) => {
     const last = state.doc.lineAt(to).number;
@@ -434,6 +467,34 @@ export function buildDecorations(
           case "BlockMath":
             return false;
 
+          case "FrontMatter": {
+            lineClass(from, to, "ml-frontmatter");
+            for (const mark of node.getChildren("FrontMatterMark")) {
+              out.push(
+                Decoration.line({ class: "ml-frontmatter-mark" }).range(
+                  state.doc.lineAt(mark.from).from,
+                ),
+              );
+            }
+            return false;
+          }
+
+          // 整塊的 HTML 由 block-preview.ts 換成渲染結果
+          case "HTMLBlock":
+            return false;
+
+          case "Comment":
+            out.push(Decoration.mark({ class: "ml-comment" }).range(from, to));
+            return false;
+
+          case "CommentBlock":
+            lineClass(from, to, "ml-comment");
+            return false;
+
+          case "HTMLTag":
+            decorateHtmlTag(state, node, out, handledTags);
+            return false;
+
           case "InlineMath":
             if (touches(state, from, to)) {
               out.push(Decoration.mark({ class: "ml-math-source" }).range(from, to));
@@ -520,6 +581,85 @@ function decorateLink(
   out.push(hide.range(marks[1].from, node.to));
 }
 
+const htmlTagMark = Decoration.mark({ class: "ml-html-tag" });
+
+/**
+ * 行內的 HTML 標籤。成對的排版標籤（<u>、<span style>…）把樣式套在中間的文字上，
+ * 游標不在範圍內時把標籤藏起來；<br> 與 <img> 換成實際的效果；其餘的標籤淡化顯示。
+ */
+function decorateHtmlTag(
+  state: EditorState,
+  node: SyntaxNode,
+  out: Range<Decoration>[],
+  handled: Set<number>,
+) {
+  if (handled.has(node.from)) return;
+  const dim = () => out.push(htmlTagMark.range(node.from, node.to));
+  const tag = parseTag(state.sliceDoc(node.from, node.to));
+  if (!tag || tag.closing) return dim();
+  const active = touches(state, node.from, node.to);
+
+  if (tag.name === "br") {
+    if (active) return dim();
+    out.push(Decoration.replace({ widget: new BreakWidget() }).range(node.from, node.to));
+    return;
+  }
+
+  if (tag.name === "img") {
+    const src = tag.attributes.src ? imageUrl(state, tag.attributes.src) : null;
+    if (!src) return dim();
+    const widget = new ImageWidget(
+      src,
+      tag.attributes.alt ?? "",
+      safeDimension(tag.attributes.width),
+      safeDimension(tag.attributes.height),
+    );
+    if (active) {
+      dim();
+      out.push(Decoration.widget({ widget, side: 1 }).range(node.to));
+    } else {
+      out.push(Decoration.replace({ widget }).range(node.from, node.to));
+    }
+    return;
+  }
+
+  const cls = INLINE_TAGS[tag.name];
+  if (!cls || tag.selfClosing) return dim();
+
+  // 在同一個段落裡往後找對應的結束標籤，同名的巢狀標籤要算層數
+  let depth = 1;
+  let close: SyntaxNode | null = null;
+  for (let next = node.nextSibling; next; next = next.nextSibling) {
+    if (next.name !== "HTMLTag") continue;
+    const other = parseTag(state.sliceDoc(next.from, next.to));
+    if (!other || other.name !== tag.name || other.selfClosing) continue;
+    depth += other.closing ? -1 : 1;
+    if (depth === 0) {
+      close = next;
+      break;
+    }
+  }
+  if (!close) return dim();
+  handled.add(close.from);
+
+  if (close.from > node.to) {
+    const style = inlineTagStyle(tag);
+    out.push(
+      Decoration.mark({ class: cls, attributes: style ? { style } : undefined }).range(
+        node.to,
+        close.from,
+      ),
+    );
+  }
+  if (touches(state, node.from, close.to)) {
+    dim();
+    out.push(htmlTagMark.range(close.from, close.to));
+  } else {
+    out.push(hide.range(node.from, node.to));
+    out.push(hide.range(close.from, close.to));
+  }
+}
+
 function decorateImage(
   state: EditorState,
   node: SyntaxNode,
@@ -527,17 +667,9 @@ function decorateImage(
 ) {
   const url = node.getChild("URL");
   if (!url) return;
-  const raw = state.sliceDoc(url.from, url.to);
-  let src: string;
-  if (/^(https?:|data:image\/)/i.test(raw)) {
-    src = raw;
-  } else {
-    const context = state.facet(documentContext);
-    const local = resolveLocalPath(raw, context.path);
-    // 文件還沒存檔時，相對路徑無從解析，維持顯示原始語法
-    if (!local) return;
-    src = context.toAssetUrl(local);
-  }
+  // 文件還沒存檔時，相對路徑無從解析，維持顯示原始語法
+  const src = imageUrl(state, state.sliceDoc(url.from, url.to));
+  if (!src) return;
 
   const marks = node.getChildren("LinkMark");
   const alt =
