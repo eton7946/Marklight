@@ -4,11 +4,12 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
 import { buildBlockDecorations } from "../src/block-preview";
-import { markdownExtensions } from "../src/markdown-ext";
+import { markdownExtensions, syntaxFacet } from "../src/markdown-ext";
 
 import {
   buildDecorations,
   documentContext,
+  footnoteDefinition,
   headingPosition,
   linkTargetAt,
 } from "../src/live-preview";
@@ -36,6 +37,7 @@ function stateOf(source: string, saved = true, mark = "|"): EditorState {
     selection: EditorSelection.cursor(cursor),
     extensions: [
       markdown({ base: markdownLanguage, extensions: syntax }),
+      syntaxFacet.of({ inlineMath: true, highlight: true, alerts: true }),
       saved ? context : [],
     ],
   });
@@ -147,6 +149,13 @@ describe("連結與圖片", () => {
   it("參照式連結隱藏標籤", () => {
     const s = summarize("看[官網][site]這裡\n\n[site]: https://example.com");
     expect(s.hidden).toEqual(["[", "][site]"]);
+  });
+
+  it("方括號裡的一般文字不是連結；有定義的捷徑參照才是", () => {
+    expect(summarize("這是 [待辦] 事項").marks["ml-link"]).toBeUndefined();
+    const s = summarize("看[官網]這裡\n\n[官網]: https://example.com");
+    expect(s.marks["ml-link"]).toEqual(["官網"]);
+    expect(s.hidden).toEqual([]);
   });
 
   it("裸網址與角括號網址維持原樣", () => {
@@ -309,8 +318,91 @@ describe("公式、螢光標記、表格", () => {
     expect(s.hidden).toEqual([]);
   });
 
+  it("Mermaid 圖表：游標在外面時整塊換成圖，在裡面時顯示原始碼加預覽", () => {
+    const src = "```mermaid\ngraph TD\n  A --> B\n```";
+    expect(blocks(src + "\n\n後")).toEqual(["DiagramWidget:" + src]);
+    expect(blocks("```mermaid\ngraph TD¦\n  A --> B\n```")).toEqual([
+      "DiagramWidget(預覽):",
+    ]);
+    // 換成圖的時候，行內規則不再處理這個區塊
+    expect(summarize(src + "\n\n後").lines).toEqual({});
+    expect(summarize("```mermaid\ngraph TD|\n```").lines[1]).toBe("ml-codeblock ml-fence");
+  });
+
+  it("其他語言的程式碼區塊不受影響", () => {
+    expect(blocks("```js\nlet a\n```")).toEqual([]);
+  });
+
+  it("[toc] 換成目錄，游標在該行時顯示原始碼", () => {
+    const src = "[TOC]\n\n# 甲 **粗**\n\n## 乙 `code`\n\n```\n# 不是標題\n```";
+    const state = stateOf(src, true, "¦");
+    const iter = buildBlockDecorations(state).iter();
+    const widget = iter.value!.spec.widget as { entries: unknown[] };
+    expect(state.sliceDoc(iter.from, iter.to)).toBe("[TOC]");
+    expect(widget.entries).toEqual([
+      { level: 1, text: "甲 粗", from: 7 },
+      { level: 2, text: "乙 code", from: 18 },
+    ]);
+    expect(blocks("[toc]¦\n\n# 甲")).toEqual([]);
+    expect(blocks("文字 [toc] 文字\n\n# 甲")).toEqual([]);
+  });
+
   it("程式碼區塊裡的表格語法不處理", () => {
     expect(blocks("```\n| a |\n|---|\n```")).toEqual([]);
+  });
+});
+
+describe("註腳與提示區塊", () => {
+  it("註腳參照換成上標，定義的標籤套樣式", () => {
+    const s = summarize("內文[^1]。\n\n[^1]: 說明文字");
+    expect(s.widgets).toEqual(["FootnoteWidget:[^1]"]);
+    expect(s.marks["ml-footnote-label"]).toEqual(["[^1]:"]);
+    // 內容含空白時走另一條解析路徑，結果要一樣
+    expect(
+      summarize("內文[^1]。\n\n[^1]: 說明 文字").marks["ml-footnote-label"],
+    ).toEqual(["[^1]:"]);
+  });
+
+  it("游標碰到註腳參照時顯示原始碼", () => {
+    expect(summarize("內文[^1|]。\n\n[^1]: 說明").widgets).toEqual([]);
+  });
+
+  it("找得到註腳定義的內容", () => {
+    const state = stateOf("內文[^a]\n\n[^b]: 乙\n[^a]: 甲的說明 ");
+    expect(footnoteDefinition(state, "a")).toEqual({ from: 16, text: "甲的說明" });
+    expect(footnoteDefinition(state, "c")).toBeNull();
+  });
+
+  it("提示區塊：標記換成標籤並套顏色", () => {
+    const s = summarize("> [!WARNING]\n> 小心\n\n後");
+    expect(s.lines[1]).toBe("ml-quote ml-alert ml-alert-warning");
+    expect(s.lines[2]).toBe("ml-quote ml-alert ml-alert-warning");
+    expect(s.widgets).toEqual(["AlertLabelWidget:[!WARNING]"]);
+  });
+
+  it("提示區塊：游標在標記行時顯示原始碼", () => {
+    const s = summarize("> [!NOTE]|\n> 內容");
+    expect(s.widgets).toEqual([]);
+    expect(s.lines[1]).toBe("ml-quote ml-alert ml-alert-note");
+  });
+
+  it("不認得的種類或標記後有文字，就是一般引用", () => {
+    expect(summarize("> [!FOO]\n> x\n\n後").lines[1]).toBe("ml-quote");
+    expect(summarize("> [!NOTE] 同一行有字\n\n後").lines[1]).toBe("ml-quote");
+  });
+
+  it("設定關閉時是一般引用", () => {
+    const state = EditorState.create({
+      doc: "> [!NOTE]\n> x\n\n",
+      selection: EditorSelection.cursor(15),
+      extensions: [markdown({ base: markdownLanguage })],
+    });
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    const classes: string[] = [];
+    for (const iter = buildDecorations(state).iter(); iter.value; iter.next()) {
+      if (iter.value.spec.class) classes.push(iter.value.spec.class);
+    }
+    expect(classes).toEqual(["ml-quote", "ml-quote"]);
   });
 });
 

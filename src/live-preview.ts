@@ -16,6 +16,7 @@ import {
 } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 
+import { syntaxFacet } from "./markdown-ext";
 import { renderMath, texOf } from "./math";
 import { classifyLink, resolveLocalPath, slugify } from "./paths";
 
@@ -123,6 +124,80 @@ class InlineMathWidget extends WidgetType {
   }
 }
 
+const ALERTS: Record<string, string> = {
+  note: "備註",
+  tip: "提示",
+  important: "重要",
+  warning: "警告",
+  caution: "注意",
+};
+const ALERT_MARKER = /^\[!(note|tip|important|warning|caution)\]\s*$/i;
+
+class AlertLabelWidget extends WidgetType {
+  constructor(readonly kind: string) {
+    super();
+  }
+  eq(other: AlertLabelWidget) {
+    return other.kind === this.kind;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "ml-alert-label";
+    el.textContent = ALERTS[this.kind];
+    return el;
+  }
+}
+
+/** 找出註腳定義的位置與內容。 */
+export function footnoteDefinition(
+  state: EditorState,
+  label: string,
+): { from: number; text: string } | null {
+  const prefix = `[^${label}]:`;
+  for (let n = 1; n <= state.doc.lines; n++) {
+    const line = state.doc.line(n);
+    if (line.text.startsWith(prefix)) {
+      return { from: line.from, text: line.text.slice(prefix.length).trim() };
+    }
+  }
+  return null;
+}
+
+class FootnoteWidget extends WidgetType {
+  constructor(
+    readonly label: string,
+    readonly text: string | null,
+  ) {
+    super();
+  }
+  eq(other: FootnoteWidget) {
+    return other.label === this.label && other.text === this.text;
+  }
+  toDOM(view: EditorView) {
+    const el = document.createElement("sup");
+    el.className = "ml-footnote";
+    el.textContent = this.label;
+    el.title =
+      this.text === null
+        ? "找不到這個註腳的定義"
+        : `${this.text}\n（按住 Ctrl 點擊跳到註腳）`;
+    el.addEventListener("mousedown", (event) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const target = footnoteDefinition(view.state, this.label);
+      if (!target) return;
+      event.preventDefault();
+      view.dispatch({
+        selection: { anchor: target.from },
+        effects: EditorView.scrollIntoView(target.from, { y: "center" }),
+      });
+    });
+    return el;
+  }
+  ignoreEvent(event: Event) {
+    return event instanceof MouseEvent && (event.ctrlKey || event.metaKey);
+  }
+}
+
 class ImageWidget extends WidgetType {
   constructor(
     readonly src: string,
@@ -141,6 +216,14 @@ class ImageWidget extends WidgetType {
     img.title = this.alt;
     return img;
   }
+}
+
+function isMermaid(state: EditorState, node: SyntaxNode): boolean {
+  const info = node.getChild("CodeInfo");
+  return (
+    info !== null &&
+    state.sliceDoc(info.from, info.to).trim().toLowerCase() === "mermaid"
+  );
 }
 
 /** 選取範圍是否碰到 [from, to]（含邊界）。 */
@@ -171,6 +254,23 @@ export function buildDecorations(
 ): DecorationSet {
   const out: Range<Decoration>[] = [];
   const tree = syntaxTree(state);
+
+  // 文件裡有定義的參照標籤；用到才收集
+  let labels: Set<string> | undefined;
+  const definedLabels = () => {
+    if (!labels) {
+      labels = new Set();
+      tree.iterate({
+        enter: (ref) => {
+          if (ref.name !== "LinkReference") return;
+          const label = ref.node.getChild("LinkLabel");
+          if (label) labels!.add(normalizeLabel(state.sliceDoc(label.from, label.to)));
+          return false;
+        },
+      });
+    }
+    return labels;
+  };
 
   const lineClass = (from: number, to: number, cls: string) => {
     const last = state.doc.lineAt(to).number;
@@ -214,15 +314,65 @@ export function buildDecorations(
 
         switch (name) {
           case "Link":
-            return decorateLink(state, node, out);
+            return decorateLink(state, node, out, definedLabels);
 
           case "Image":
             decorateImage(state, node, out);
             return false;
 
-          case "Blockquote":
-            lineClass(from, to, "ml-quote");
+          case "Blockquote": {
+            const first = state.doc.lineAt(from);
+            const marker = /^\s*>\s?(.*)$/.exec(first.text)?.[1] ?? "";
+            const alert = state.facet(syntaxFacet).alerts
+              ? ALERT_MARKER.exec(marker.trim())
+              : null;
+            if (!alert) {
+              lineClass(from, to, "ml-quote");
+              return;
+            }
+            const kind = alert[1].toLowerCase();
+            lineClass(from, to, `ml-quote ml-alert ml-alert-${kind}`);
+            if (!onSameLines(state, first.from, first.to)) {
+              const start = first.to - marker.length;
+              out.push(
+                Decoration.replace({ widget: new AlertLabelWidget(kind) }).range(
+                  start,
+                  first.to,
+                ),
+              );
+            }
             return;
+          }
+
+          case "FootnoteReference": {
+            if (touches(state, from, to)) return false;
+            const label = state.sliceDoc(from + 2, to - 1);
+            const def = footnoteDefinition(state, label);
+            out.push(
+              Decoration.replace({
+                widget: new FootnoteWidget(label, def ? def.text : null),
+              }).range(from, to),
+            );
+            return false;
+          }
+
+          case "LinkReference": {
+            // `[^1]: 說明` 若剛好符合連結定義的格式，解析器會歸成 LinkReference
+            const label = node.getChild("LinkLabel");
+            if (label && state.sliceDoc(label.from, label.from + 2) === "[^") {
+              out.push(
+                Decoration.mark({ class: "ml-footnote-label" }).range(
+                  label.from,
+                  Math.min(label.to + 1, to),
+                ),
+              );
+            }
+            return false;
+          }
+
+          case "FootnoteLabel":
+            out.push(Decoration.mark({ class: "ml-footnote-label" }).range(from, to));
+            return false;
 
           case "QuoteMark":
             if (!onSameLines(state, from, to)) {
@@ -231,8 +381,10 @@ export function buildDecorations(
             return;
 
           case "FencedCode": {
-            lineClass(from, to, "ml-codeblock");
             const active = onSameLines(state, from, to);
+            // 沒在編輯的 Mermaid 圖表由 block-preview.ts 整塊換成圖
+            if (!active && isMermaid(state, node)) return false;
+            lineClass(from, to, "ml-codeblock");
             const info = node.getChild("CodeInfo");
             for (const mark of node.getChildren("CodeMark")) {
               const line = state.doc.lineAt(mark.from);
@@ -300,6 +452,7 @@ function decorateLink(
   state: EditorState,
   node: SyntaxNode,
   out: Range<Decoration>[],
+  definedLabels: () => Set<string>,
 ) {
   const marks = node.getChildren("LinkMark");
   // [文字](網址) 或 [文字][標籤]；<網址> 與裸網址維持原樣
@@ -308,6 +461,13 @@ function decorateLink(
   }
   const textFrom = marks[0].to;
   const textTo = marks[1].from;
+  // 只有 [文字] 而文件裡沒有對應定義：那只是方括號裡的一般文字，不是連結
+  if (
+    marks[1].to === node.to &&
+    !definedLabels().has(normalizeLabel(state.sliceDoc(node.from, node.to)))
+  ) {
+    return;
+  }
   if (textTo > textFrom) {
     out.push(linkMark.range(textFrom, textTo));
   }
@@ -531,6 +691,7 @@ export const livePreview = ViewPlugin.fromClass(
         update.viewportChanged ||
         update.state.facet(documentContext) !==
           update.startState.facet(documentContext) ||
+        update.state.facet(syntaxFacet) !== update.startState.facet(syntaxFacet) ||
         syntaxTree(update.state) !== syntaxTree(update.startState);
 
       if (update.view.composing) {

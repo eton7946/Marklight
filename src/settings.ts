@@ -8,9 +8,9 @@ export interface Settings {
 
 const KEY = "marklight.settings";
 
-/** 預設值對照 Typora：行內公式與螢光標記預設關閉。 */
+/** 預設值對照 Typora：行內公式、螢光標記、提示區塊預設關閉。 */
 export const defaultSettings = (): Settings => ({
-  syntax: { inlineMath: false, highlight: false },
+  syntax: { inlineMath: false, highlight: false, alerts: false },
 });
 
 export function loadSettings(): Settings {

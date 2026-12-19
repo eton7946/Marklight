@@ -6,7 +6,11 @@ import { describe, expect, it } from "vitest";
 import { markdownExtensions } from "../src/markdown-ext";
 
 /** 列出指定名稱的節點內容。 */
-function nodes(source: string, name: string, settings = { inlineMath: true, highlight: true }) {
+function nodes(
+  source: string,
+  name: string,
+  settings = { inlineMath: true, highlight: true },
+) {
   const state = EditorState.create({
     doc: source,
     extensions: [markdown({ base: markdownLanguage, extensions: markdownExtensions(settings) })],
@@ -107,5 +111,31 @@ describe("螢光標記", () => {
 
   it("設定關閉時不解析", () => {
     expect(nodes("==x==", "Highlight", { inlineMath: true, highlight: false })).toEqual([]);
+  });
+});
+
+describe("註腳", () => {
+  it("參照與定義", () => {
+    const src = "內文[^1]與[^note-a]。\n\n[^1]: 第一個 說明\n[^note-a]: 第二個 說明";
+    expect(nodes(src, "FootnoteReference")).toEqual(["[^1]", "[^note-a]"]);
+    expect(nodes(src, "FootnoteLabel")).toEqual(["[^1]:", "[^note-a]:"]);
+  });
+
+  it("定義內容沒有空白時，解析器會歸成連結定義（由裝飾層另外處理）", () => {
+    expect(nodes("[^1]: 說明", "FootnoteLabel")).toEqual([]);
+    expect(nodes("[^1]: 說明", "LinkReference")).toEqual(["[^1]: 說明"]);
+  });
+
+  it("不會被當成連結", () => {
+    expect(nodes("內文[^1]\n\n[^1]: x", "Link")).toEqual([]);
+  });
+
+  it("標籤不能有空白，也不能是空的", () => {
+    expect(nodes("[^a b] [^]", "FootnoteReference")).toEqual([]);
+  });
+
+  it("程式碼裡的不算", () => {
+    expect(nodes("`[^1]`\n\n```\n[^1]: x\n```", "FootnoteReference")).toEqual([]);
+    expect(nodes("```\n[^1]: x\n```", "FootnoteLabel")).toEqual([]);
   });
 });

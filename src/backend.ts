@@ -35,6 +35,7 @@ export const saveDocument = (path: string, document: DocumentData) =>
 export interface SyntaxOptions {
   inlineMath?: boolean;
   highlight?: boolean;
+  alerts?: boolean;
 }
 
 export const analyze = (text: string, syntax: SyntaxOptions = {}) =>

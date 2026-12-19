@@ -45,7 +45,11 @@ import {
   linkClick,
   livePreview,
 } from "./live-preview";
-import { type SyntaxSettings, markdownExtensions } from "./markdown-ext";
+import {
+  type SyntaxSettings,
+  markdownExtensions,
+  syntaxFacet,
+} from "./markdown-ext";
 import { tableKeymap } from "./table-widget";
 
 export type EditorMode = "live" | "source";
@@ -87,12 +91,14 @@ const modeCompartment = new Compartment();
 const contextCompartment = new Compartment();
 const languageCompartment = new Compartment();
 
-const language = (syntax: SyntaxSettings) =>
+const language = (syntax: SyntaxSettings) => [
   markdown({
     base: markdownLanguage,
     codeLanguages: languages,
     extensions: markdownExtensions(syntax),
-  });
+  }),
+  syntaxFacet.of(syntax),
+];
 
 export interface EditorOptions {
   text: string;

@@ -12,6 +12,7 @@ import {
   WidgetType,
 } from "@codemirror/view";
 
+import { cachedDiagram, renderDiagram } from "./diagram";
 import { renderMath, texOf } from "./math";
 import { TableWidget } from "./table-widget";
 
@@ -61,6 +62,152 @@ class MathBlockWidget extends WidgetType {
   }
 }
 
+class DiagramWidget extends WidgetType {
+  constructor(
+    readonly code: string,
+    readonly preview: boolean,
+  ) {
+    super();
+  }
+
+  eq(other: DiagramWidget) {
+    return other.code === this.code && other.preview === this.preview;
+  }
+
+  toDOM(view: EditorView) {
+    const el = document.createElement("div");
+    el.className = this.preview ? "ml-diagram ml-diagram-preview" : "ml-diagram";
+
+    const show = (result: { svg: string } | { error: string }) => {
+      if ("svg" in result) {
+        el.innerHTML = result.svg;
+      } else {
+        el.classList.add("ml-diagram-error");
+        el.textContent = `圖表語法有誤：${result.error}`;
+      }
+    };
+
+    if (this.code.trim() === "") {
+      el.classList.add("ml-diagram-empty");
+      el.textContent = "（空的圖表）";
+    } else {
+      const ready = cachedDiagram(this.code);
+      if (ready) {
+        show(ready);
+      } else {
+        el.textContent = "圖表繪製中…";
+        void renderDiagram(this.code).then((result) => {
+          if (!el.isConnected) return;
+          show(result);
+          // 高度變了，請編輯器重新量測版面
+          view.requestMeasure();
+        });
+      }
+    }
+
+    if (!this.preview) {
+      el.title = "點擊以編輯圖表";
+      el.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        const from = view.posAtDOM(el);
+        const first = view.state.doc.lineAt(from);
+        const target =
+          first.number < view.state.doc.lines
+            ? view.state.doc.line(first.number + 1).to
+            : first.to;
+        view.focus();
+        view.dispatch({ selection: { anchor: target }, scrollIntoView: true });
+      });
+    }
+    return el;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+export interface TocEntry {
+  level: number;
+  text: string;
+  from: number;
+}
+
+class TocWidget extends WidgetType {
+  constructor(readonly entries: TocEntry[]) {
+    super();
+  }
+
+  eq(other: TocWidget) {
+    return (
+      other.entries.length === this.entries.length &&
+      other.entries.every(
+        (e, i) =>
+          e.level === this.entries[i].level &&
+          e.text === this.entries[i].text &&
+          e.from === this.entries[i].from,
+      )
+    );
+  }
+
+  toDOM(view: EditorView) {
+    const nav = document.createElement("nav");
+    nav.className = "ml-toc";
+    if (this.entries.length === 0) {
+      nav.classList.add("ml-toc-empty");
+      nav.textContent = "（文件還沒有標題）";
+      return nav;
+    }
+    const top = Math.min(...this.entries.map((e) => e.level));
+    for (const entry of this.entries) {
+      const item = document.createElement("a");
+      item.className = "ml-toc-item";
+      item.style.paddingLeft = `${(entry.level - top) * 1.5}em`;
+      item.textContent = entry.text || "（空白標題）";
+      item.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        view.focus();
+        view.dispatch({
+          selection: { anchor: entry.from },
+          effects: EditorView.scrollIntoView(entry.from, { y: "start", yMargin: 24 }),
+        });
+      });
+      nav.append(item);
+    }
+    return nav;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/** 圍欄程式碼區塊若標成 mermaid，回傳圖表原始碼；否則回傳 null。 */
+export function mermaidSource(
+  state: EditorState,
+  node: { from: number; to: number; getChild(name: string): { from: number; to: number } | null },
+): string | null {
+  const info = node.getChild("CodeInfo");
+  if (!info || state.sliceDoc(info.from, info.to).trim().toLowerCase() !== "mermaid") {
+    return null;
+  }
+  const first = state.doc.lineAt(node.from);
+  const last = state.doc.lineAt(node.to);
+  const closed = last.number > first.number && /^\s*(`{3,}|~{3,})\s*$/.test(last.text);
+  const bodyTo = closed ? last.from - 1 : node.to;
+  return first.to + 1 <= bodyTo ? state.sliceDoc(first.to + 1, bodyTo) : "";
+}
+
+/** 標題的純文字：去掉 # 與常見的行內標記。 */
+function headingText(line: string): string {
+  return line
+    .replace(/^\s*#{1,6}\s*/, "")
+    .replace(/\s+#+\s*$/, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|~~|==|\*|_|`)/g, "")
+    .trim();
+}
+
 function selectionOnLines(state: EditorState, from: number, to: number) {
   const start = state.doc.lineAt(from).from;
   const end = state.doc.lineAt(to).to;
@@ -69,49 +216,90 @@ function selectionOnLines(state: EditorState, from: number, to: number) {
 
 export function buildBlockDecorations(state: EditorState): DecorationSet {
   const out: Range<Decoration>[] = [];
+  const tocs: { from: number; to: number }[] = [];
+  const headings: TocEntry[] = [];
+
+  /** 游標在區塊內：原始碼照常顯示，下方附預覽；否則整塊換成元件。 */
+  const sourceOrWidget = (
+    nodeFrom: number,
+    nodeTo: number,
+    sourceClass: string | null,
+    make: (preview: boolean) => WidgetType,
+  ) => {
+    const from = state.doc.lineAt(nodeFrom).from;
+    const to = state.doc.lineAt(nodeTo).to;
+    if (selectionOnLines(state, nodeFrom, nodeTo)) {
+      if (sourceClass) {
+        const last = state.doc.lineAt(to).number;
+        for (let n = state.doc.lineAt(from).number; n <= last; n++) {
+          out.push(Decoration.line({ class: sourceClass }).range(state.doc.line(n).from));
+        }
+      }
+      out.push(
+        Decoration.widget({ widget: make(true), block: true, side: 1 }).range(to),
+      );
+    } else {
+      out.push(
+        Decoration.replace({ widget: make(false), block: true }).range(from, to),
+      );
+    }
+  };
+
   syntaxTree(state).iterate({
     enter: (ref) => {
-      if (ref.name === "Table") {
-        const from = state.doc.lineAt(ref.from).from;
+      const { name, from, to } = ref;
+      if (name === "Table") {
+        const lineFrom = state.doc.lineAt(from).from;
         out.push(
           Decoration.replace({
-            widget: new TableWidget(state.sliceDoc(from, ref.to)),
+            widget: new TableWidget(state.sliceDoc(lineFrom, to)),
             block: true,
-          }).range(from, ref.to),
+          }).range(lineFrom, to),
         );
         return false;
       }
-      if (ref.name === "BlockMath") {
-        const from = state.doc.lineAt(ref.from).from;
-        const to = state.doc.lineAt(ref.to).to;
-        const source = state.sliceDoc(ref.from, ref.to);
-        if (selectionOnLines(state, ref.from, ref.to)) {
-          for (let n = state.doc.lineAt(from).number; n <= state.doc.lineAt(to).number; n++) {
-            out.push(Decoration.line({ class: "ml-math-source" }).range(state.doc.line(n).from));
-          }
-          out.push(
-            Decoration.widget({
-              widget: new MathBlockWidget(source, true),
-              block: true,
-              side: 1,
-            }).range(to),
-          );
-        } else {
-          out.push(
-            Decoration.replace({
-              widget: new MathBlockWidget(source, false),
-              block: true,
-            }).range(from, to),
-          );
+      if (name === "BlockMath") {
+        const source = state.sliceDoc(from, to);
+        sourceOrWidget(from, to, "ml-math-source", (p) => new MathBlockWidget(source, p));
+        return false;
+      }
+      if (name === "FencedCode") {
+        const code = mermaidSource(state, ref.node);
+        if (code !== null) {
+          sourceOrWidget(from, to, null, (p) => new DiagramWidget(code, p));
         }
         return false;
       }
-      // 這兩種區塊只會出現在容器層級，行內內容不用往下找
-      return !/^(Paragraph|ATXHeading\d|SetextHeading\d|FencedCode|CodeBlock|HTMLBlock)$/.test(
-        ref.name,
-      );
+      const heading = /^(?:ATX|Setext)Heading(\d)$/.exec(name);
+      if (heading) {
+        headings.push({
+          level: Number(heading[1]),
+          text: headingText(state.doc.lineAt(from).text),
+          from,
+        });
+        return false;
+      }
+      if (name === "Paragraph") {
+        if (to - from <= 8 && /^\[toc\]$/i.test(state.sliceDoc(from, to).trim())) {
+          tocs.push({ from, to });
+        }
+        return false;
+      }
+      // 其餘的葉節點區塊不用往下找
+      return !/^(CodeBlock|HTMLBlock)$/.test(name);
     },
   });
+
+  // 目錄要等所有標題都收集完才能建立
+  for (const toc of tocs) {
+    if (selectionOnLines(state, toc.from, toc.to)) continue;
+    out.push(
+      Decoration.replace({ widget: new TocWidget(headings), block: true }).range(
+        state.doc.lineAt(toc.from).from,
+        state.doc.lineAt(toc.to).to,
+      ),
+    );
+  }
   return Decoration.set(out, true);
 }
 
