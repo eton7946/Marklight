@@ -14,6 +14,10 @@ export interface Settings {
   typewriterMode: boolean;
   /** 檔案樹上次開啟的資料夾。 */
   folder: string | null;
+  /** 停止輸入幾秒後自動存檔（只對已經存過檔的文件）。 */
+  autoSave: boolean;
+  /** 自訂的快捷鍵：指令代號 → CodeMirror 按鍵寫法；空字串代表停用。 */
+  keys: Record<string, string>;
 }
 
 const KEY = "marklight.settings";
@@ -26,6 +30,8 @@ export const defaultSettings = (): Settings => ({
   focusMode: false,
   typewriterMode: false,
   folder: null,
+  autoSave: false,
+  keys: {},
 });
 
 /** 把存下來的內容併進預設值；型別不對或不認得的欄位一律忽略。 */
@@ -45,6 +51,12 @@ export function mergeSettings(saved: unknown): Settings {
   if (typeof s.focusMode === "boolean") settings.focusMode = s.focusMode;
   if (typeof s.typewriterMode === "boolean") settings.typewriterMode = s.typewriterMode;
   if (typeof s.folder === "string" && s.folder !== "") settings.folder = s.folder;
+  if (typeof s.autoSave === "boolean") settings.autoSave = s.autoSave;
+  if (typeof s.keys === "object" && s.keys !== null && !Array.isArray(s.keys)) {
+    for (const [id, key] of Object.entries(s.keys)) {
+      if (typeof key === "string") settings.keys[id] = key;
+    }
+  }
   return settings;
 }
 

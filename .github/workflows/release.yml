@@ -1,0 +1,53 @@
+name: Release
+
+# 推送 v 開頭的 tag（例如 v0.2.0）時，建置三個平台的安裝檔，
+# 並建立一個「草稿」Release。確認沒問題後再到 GitHub 上手動發佈。
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    name: 檢查版本號
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/check-version.mjs "${{ github.ref_name }}"
+
+  build:
+    name: 建置（${{ matrix.name }}）
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: macOS Apple Silicon, os: macos-latest }
+          - { name: Linux, os: ubuntu-22.04 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安裝 Linux 系統套件
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Marklight ${{ github.ref_name }}
+          releaseBody: 安裝檔在下方的 Assets。更新內容見 docs/plan.md。
+          releaseDraft: true
+          prerelease: false

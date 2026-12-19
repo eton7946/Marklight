@@ -69,6 +69,13 @@
           </label>
         </fieldset>
         <fieldset>
+          <legend>檔案</legend>
+          <label>
+            <input type="checkbox" id="setting-autosave" />
+            自動儲存（停止輸入 2 秒後存檔；未存過檔的新文件不適用）
+          </label>
+        </fieldset>
+        <fieldset>
           <legend>外觀</legend>
           <label>
             主題
@@ -88,6 +95,10 @@
               placeholder="例如：.ml-live .cm-content { max-width: 960px; }"
             ></textarea>
           </label>
+        </fieldset>
+        <fieldset>
+          <legend>快捷鍵</legend>
+          <div id="setting-keys"></div>
         </fieldset>
         <menu><button value="close">關閉</button></menu>
       </form>

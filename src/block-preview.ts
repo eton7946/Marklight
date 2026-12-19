@@ -130,7 +130,23 @@ class DiagramWidget extends WidgetType {
 export interface TocEntry {
   level: number;
   text: string;
-  from: number;
+}
+
+/** 文件中第 `index` 個標題的位置（點目錄項目時才查，目錄本身不必記位置）。 */
+function headingPositionByIndex(state: EditorState, index: number): number | null {
+  let seen = 0;
+  let found: number | null = null;
+  syntaxTree(state).iterate({
+    enter: (ref) => {
+      if (found !== null) return false;
+      if (/^(?:ATX|Setext)Heading\d$/.test(ref.name)) {
+        if (seen++ === index) found = ref.from;
+        return false;
+      }
+      return /^(Document|Blockquote|BulletList|OrderedList|ListItem)$/.test(ref.name);
+    },
+  });
+  return found;
 }
 
 class TocWidget extends WidgetType {
@@ -138,14 +154,13 @@ class TocWidget extends WidgetType {
     super();
   }
 
+  // 只比標題的層級與文字。位置不比：在目錄上方打字會讓每個標題的位置都位移，
+  // 若因此重建整個目錄，長文件裡每按一個鍵都要重畫上千個項目。
   eq(other: TocWidget) {
     return (
       other.entries.length === this.entries.length &&
       other.entries.every(
-        (e, i) =>
-          e.level === this.entries[i].level &&
-          e.text === this.entries[i].text &&
-          e.from === this.entries[i].from,
+        (e, i) => e.level === this.entries[i].level && e.text === this.entries[i].text,
       )
     );
   }
@@ -159,21 +174,23 @@ class TocWidget extends WidgetType {
       return nav;
     }
     const top = Math.min(...this.entries.map((e) => e.level));
-    for (const entry of this.entries) {
+    this.entries.forEach((entry, index) => {
       const item = document.createElement("a");
       item.className = "ml-toc-item";
       item.style.paddingLeft = `${(entry.level - top) * 1.5}em`;
       item.textContent = entry.text || "（空白標題）";
       item.addEventListener("mousedown", (event) => {
         event.preventDefault();
+        const at = headingPositionByIndex(view.state, index);
+        if (at === null) return;
         view.focus();
         view.dispatch({
-          selection: { anchor: entry.from },
-          effects: EditorView.scrollIntoView(entry.from, { y: "start", yMargin: 24 }),
+          selection: { anchor: at },
+          effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 24 }),
         });
       });
       nav.append(item);
-    }
+    });
     return nav;
   }
 
@@ -275,7 +292,6 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
         headings.push({
           level: Number(heading[1]),
           text: headingText(state.doc.lineAt(from).text),
-          from,
         });
         return false;
       }

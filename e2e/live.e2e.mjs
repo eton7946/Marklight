@@ -47,6 +47,10 @@ await page.addInitScript(({ text, coreHtml }) => {
   window.__images = [];
   window.__printed = 0;
   window.__useCoreHtml = false;
+  window.__drafts = [];
+  window.__draftCleared = 0;
+  window.__saveCount = 0;
+  window.__previewFlags = [];
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },
@@ -76,7 +80,16 @@ await page.addInitScript(({ text, coreHtml }) => {
         case "plugin:dialog|message":
           // 「放棄修改？」一律回答放棄
           return args.buttons?.OkCancelCustom?.[0] ?? args.buttons?.ok ?? "放棄修改";
+        case "write_draft":
+          window.__drafts.push(args.draft);
+          return null;
+        case "clear_draft":
+          window.__draftCleared++;
+          return null;
+        case "read_draft":
+          return JSON.parse(localStorage.getItem("e2e.draft") ?? "null");
         case "save_document":
+          window.__saveCount++;
           window.__saved = args.document.text;
           window.__savedPath = args.path;
           return null;
@@ -97,6 +110,7 @@ await page.addInitScript(({ text, coreHtml }) => {
           window.__opened.push(args.url);
           return null;
         case "analyze":
+          window.__previewFlags.push(args.preview);
           return {
             html: window.__useCoreHtml ? coreHtml : "",
             outline: [],
@@ -618,6 +632,94 @@ try {
   const pages = (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length;
   assert.ok(pages >= 2, `長文件會分頁，不會被裁成一頁（${pages} 頁）`);
   await page.emulateMedia({ media: "screen" });
+
+  // ---- 階段 6：草稿、自動儲存 ----
+  await clickText("第二段");
+  await page.keyboard.press("End");
+  await page.evaluate(() => {
+    window.__drafts = [];
+    window.__draftCleared = 0;
+    window.__previewFlags = [];
+  });
+  await page.keyboard.type("，還沒存檔");
+  await page.waitForFunction(() => window.__drafts.length === 1, null, { timeout: 5000 });
+  const draft = await page.evaluate(() => window.__drafts[0]);
+  assert.equal(draft.path, "/notes/other.md");
+  assert.ok(draft.text.includes("第二段，還沒存檔"), "未儲存的內容寫成草稿");
+  assert.ok(Math.abs(draft.savedAt - Date.now()) < 60000);
+  assert.deepEqual(
+    [...new Set(await page.evaluate(() => window.__previewFlags))],
+    [false],
+    "預覽關著時，打字不要求核心產生 HTML",
+  );
+  await save();
+  await page.waitForFunction(() => window.__draftCleared >= 1);
+
+  await page.locator('[data-action="settings"]').click();
+  await page.locator("#setting-autosave").check();
+  await page.locator("#settings menu button").click();
+  await clickText("第二段");
+  await page.keyboard.press("End");
+  const savesBefore = await page.evaluate(() => window.__saveCount);
+  await page.keyboard.type("，自動存");
+  await page.waitForFunction((n) => window.__saveCount === n + 1, savesBefore, { timeout: 5000 });
+  assert.ok((await page.evaluate(() => window.__saved)).includes("自動存"), "停止輸入後自動存檔");
+  assert.ok((await page.locator("#status-message").innerText()).startsWith("已自動儲存"));
+  assert.ok(!(await page.title()).startsWith("●"), "存檔後不再標示為未儲存");
+  await page.locator('[data-action="settings"]').click();
+  await page.locator("#setting-autosave").uncheck();
+
+  // ---- 階段 6：自訂快捷鍵 ----
+  const keyRow = (label) => page.locator(".key-row", { hasText: label }).first();
+  assert.equal(await keyRow("粗體").locator(".key-button").innerText(), "Ctrl+B");
+  await keyRow("粗體").locator(".key-button").click();
+  await page.keyboard.press("Control+Shift+b");
+  assert.equal(await keyRow("粗體").locator(".key-button").innerText(), "Ctrl+Shift+B");
+  // 衝突：把斜體設成已被「儲存」使用的 Ctrl+S
+  await keyRow("斜體").locator(".key-button").click();
+  await page.keyboard.press("Control+s");
+  assert.equal(await keyRow("斜體").locator(".key-notice").innerText(), "Ctrl+S 已被「儲存」使用");
+  assert.equal(await keyRow("斜體").locator(".key-button").innerText(), "Ctrl+I", "衝突時不套用");
+  // 捕捉按鍵時按 Esc 只取消捕捉，不關閉對話框
+  await keyRow("斜體").locator(".key-button").click();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#settings[open]").count(), 1);
+  await page.locator("#settings menu button").click();
+
+  await clickText("甲");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Control+b");
+  assert.ok(!(await save()).includes("**甲**"), "舊的按鍵不再有作用");
+  await page.keyboard.press("Control+Shift+b");
+  assert.ok((await save()).includes("- **甲**"), "新的按鍵生效");
+
+  await page.locator('[data-action="settings"]').click();
+  await keyRow("粗體").locator(".key-reset").click();
+  assert.equal(await keyRow("粗體").locator(".key-button").innerText(), "Ctrl+B", "還原成預設值");
+  await page.locator("#settings menu button").click();
+
+  // ---- 階段 6：當機復原 ----
+  await page.evaluate(() =>
+    localStorage.setItem(
+      "e2e.draft",
+      JSON.stringify({
+        path: "/notes/other.md",
+        text: "# 救回來的內容\n\n當機前沒存到的字\n",
+        lineEnding: "lf",
+        bom: false,
+        savedAt: Date.now(),
+      }),
+    ),
+  );
+  await page.reload();
+  await page.waitForFunction(() =>
+    document.querySelector(".cm-content")?.innerText.includes("救回來的內容"),
+  );
+  assert.ok((await page.title()).startsWith("● other.md"), "復原的內容標示為未儲存，並保留原路徑");
+  assert.equal(await page.locator("#status-message").innerText(), "已復原未儲存的內容");
+  assert.equal(await save(), "# 救回來的內容\n\n當機前沒存到的字\n");
+  await page.evaluate(() => localStorage.removeItem("e2e.draft"));
 
   assert.deepEqual(errors, [], "頁面不應有未處理的錯誤");
   console.log("e2e 全部通過");
