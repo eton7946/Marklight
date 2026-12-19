@@ -1,0 +1,15 @@
+[package]
+name = "marklight-core"
+description = "Marklight 的核心：文件讀寫、Markdown 渲染、大綱與字數統計"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+comrak = { version = "1.4", default-features = false, features = ["shortcodes"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

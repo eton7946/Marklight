@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Marklight</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header id="toolbar">
+      <button data-action="new" title="Ctrl+N">新增</button>
+      <button data-action="open" title="Ctrl+O">開啟</button>
+      <button data-action="save" title="Ctrl+S">儲存</button>
+      <button data-action="saveAs" title="Ctrl+Shift+S">另存新檔</button>
+      <span class="spacer"></span>
+      <button data-action="toggleOutline" title="Ctrl+Shift+L">大綱</button>
+      <button data-action="togglePreview" title="Ctrl+/">預覽</button>
+    </header>
+    <main id="workspace">
+      <nav id="outline" aria-label="大綱"></nav>
+      <section id="editor" aria-label="編輯區"></section>
+      <article id="preview" class="markdown-body" aria-label="預覽"></article>
+    </main>
+    <footer id="status">
+      <span id="status-message"></span>
+      <span class="spacer"></span>
+      <span id="status-count"></span>
+      <span id="status-eol"></span>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
