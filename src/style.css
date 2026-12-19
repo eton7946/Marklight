@@ -301,13 +301,98 @@ button[aria-pressed="true"] {
 .outline-item.level-6 { padding-left: 70px; }
 
 .tree-root {
-  padding: 2px 8px 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 6px 8px;
   color: var(--fg-soft);
   font-size: 12px;
+}
+
+.tree-root-name {
+  flex: 1;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tree-action {
+  padding: 1px 6px;
+  font-size: 12px;
+  color: var(--fg-soft);
+  white-space: nowrap;
+}
+
+.tree-input {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 2px 8px;
+  padding: 2px 6px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  outline: none;
+}
+
+/* 右鍵選單 */
+.context-menu {
+  position: fixed;
+  z-index: 100;
+  display: grid;
+  min-width: 170px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  font-size: 13px;
+}
+
+.context-menu button {
+  text-align: left;
+}
+
+.context-menu hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* 最近開啟的選單 */
+.menu-heading {
+  padding: 4px 10px 2px;
+  color: var(--fg-soft);
+  font-size: 12px;
+}
+
+.recent-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+.recent-open {
+  display: grid;
+  max-width: 320px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recent-open small {
+  color: var(--fg-soft);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recent-remove {
+  padding: 0 8px;
+  color: var(--fg-soft);
 }
 
 .tree-dir::before {

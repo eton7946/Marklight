@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -98,6 +98,83 @@ pub fn list_directory(path: impl AsRef<Path>) -> Result<Vec<Entry>, DocumentErro
     Ok(entries)
 }
 
+/// 檢查使用者輸入的檔名或資料夾名稱。只接受單一層的名稱：
+/// 不能帶路徑分隔符號，也不能是 `.`、`..` 或 Windows 不允許的字元，
+/// 這樣新增與改名的結果一定留在原本的資料夾裡。
+pub fn validate_name(name: &str) -> Result<&str, DocumentError> {
+    let trimmed = name.trim();
+    let invalid = trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.ends_with('.')
+        || trimmed.chars().any(|c| {
+            matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*') || c.is_control()
+        });
+    if invalid {
+        Err(DocumentError::InvalidName(name.to_owned()))
+    } else {
+        Ok(trimmed)
+    }
+}
+
+fn free_path(dir: &Path, name: &str) -> Result<PathBuf, DocumentError> {
+    let path = dir.join(validate_name(name)?);
+    // symlink_metadata：就算是指向不存在目標的連結，也算已經有東西
+    if fs::symlink_metadata(&path).is_ok() {
+        return Err(DocumentError::AlreadyExists(name.trim().to_owned()));
+    }
+    Ok(path)
+}
+
+/// 在 `dir` 裡建立空白文件。名稱沒有副檔名時補上 `.md`。
+pub fn create_file(dir: impl AsRef<Path>, name: &str) -> Result<PathBuf, DocumentError> {
+    let name = validate_name(name)?;
+    let name = if Path::new(name).extension().is_some() {
+        name.to_owned()
+    } else {
+        format!("{name}.md")
+    };
+    let path = free_path(dir.as_ref(), &name)?;
+    // create_new：萬一同時有別的程式建立了同名檔案，也不會把它清空
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    Ok(path)
+}
+
+/// 在 `dir` 裡建立資料夾。
+pub fn create_directory(dir: impl AsRef<Path>, name: &str) -> Result<PathBuf, DocumentError> {
+    let path = free_path(dir.as_ref(), name)?;
+    fs::create_dir(&path)?;
+    Ok(path)
+}
+
+/// 重新命名檔案或資料夾，留在原本的資料夾。目標名稱已存在時失敗，不會覆蓋。
+pub fn rename(path: impl AsRef<Path>, new_name: &str) -> Result<PathBuf, DocumentError> {
+    let path = path.as_ref();
+    let dir = path.parent().unwrap_or_else(|| Path::new(""));
+    let new_name = validate_name(new_name)?;
+    let target = dir.join(new_name);
+    if target == path {
+        return Ok(target);
+    }
+    // 只改大小寫（a.md → A.md）在不分大小寫的檔案系統上是同一個檔案，不算衝突
+    let same_file = path
+        .file_name()
+        .is_some_and(|old| old.to_string_lossy().to_lowercase() == new_name.to_lowercase());
+    if !same_file && fs::symlink_metadata(&target).is_ok() {
+        return Err(DocumentError::AlreadyExists(new_name.to_owned()));
+    }
+    fs::rename(path, &target)?;
+    Ok(target)
+}
+
+/// 把檔案或資料夾移到系統的資源回收筒（可以從那裡救回來），不是直接刪除。
+pub fn move_to_trash(path: impl AsRef<Path>) -> Result<(), DocumentError> {
+    trash::delete(path.as_ref()).map_err(|e| DocumentError::Trash(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +229,102 @@ mod tests {
         assert!(is_document(Path::new("a.MarkDown")));
         assert!(!is_document(Path::new("a.png")));
         assert!(!is_document(Path::new("md")));
+    }
+
+    #[test]
+    fn validates_names() {
+        for good in ["筆記.md", "a b", " 前後空白會去掉 ", "v1.2.md", ".gitkeep"] {
+            assert!(validate_name(good).is_ok(), "{good:?}");
+        }
+        assert_eq!(validate_name(" x ").unwrap(), "x");
+        for bad in [
+            "", "  ", ".", "..", "a/b", "a\\b", "../x", "C:x", "a?", "a*", "結尾.", "a\nb", "a|b",
+        ] {
+            assert!(
+                matches!(validate_name(bad), Err(DocumentError::InvalidName(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn creates_files_and_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = create_file(dir.path(), "新文件").unwrap();
+        assert_eq!(file, dir.path().join("新文件.md"));
+        assert_eq!(fs::read(&file).unwrap(), b"");
+        assert_eq!(
+            create_file(dir.path(), "notes.txt").unwrap(),
+            dir.path().join("notes.txt")
+        );
+
+        let folder = create_directory(dir.path(), "子資料夾").unwrap();
+        assert!(folder.is_dir());
+
+        // 已存在就失敗，原本的內容不受影響
+        fs::write(&file, "內容").unwrap();
+        assert!(matches!(
+            create_file(dir.path(), "新文件"),
+            Err(DocumentError::AlreadyExists(_))
+        ));
+        assert!(matches!(
+            create_directory(dir.path(), "子資料夾"),
+            Err(DocumentError::AlreadyExists(_))
+        ));
+        assert!(matches!(
+            create_directory(dir.path(), "新文件.md"),
+            Err(DocumentError::AlreadyExists(_))
+        ));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "內容");
+    }
+
+    #[test]
+    fn create_never_escapes_the_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("inner");
+        fs::create_dir(&dir).unwrap();
+        assert!(create_file(&dir, "../outside").is_err());
+        assert!(create_directory(&dir, "..").is_err());
+        assert!(rename(dir.join("x"), "../moved").is_err());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn renames_without_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.md");
+        let b = dir.path().join("b.md");
+        fs::write(&a, "A").unwrap();
+        fs::write(&b, "B").unwrap();
+
+        assert!(matches!(
+            rename(&a, "b.md"),
+            Err(DocumentError::AlreadyExists(_))
+        ));
+        assert_eq!(fs::read_to_string(&b).unwrap(), "B");
+
+        let c = rename(&a, "c.md").unwrap();
+        assert_eq!(c, dir.path().join("c.md"));
+        assert!(!a.exists());
+        assert_eq!(fs::read_to_string(&c).unwrap(), "A");
+
+        // 名稱沒變：什麼都不做
+        assert_eq!(rename(&c, "c.md").unwrap(), c);
+        // 只改大小寫
+        let upper = rename(&c, "C.md").unwrap();
+        assert_eq!(fs::read_to_string(&upper).unwrap(), "A");
+
+        // 資料夾連同內容一起改名
+        let folder = dir.path().join("old");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("x.md"), "X").unwrap();
+        let renamed = rename(&folder, "new").unwrap();
+        assert_eq!(fs::read_to_string(renamed.join("x.md")).unwrap(), "X");
+    }
+
+    #[test]
+    fn rename_missing_source_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(rename(dir.path().join("nope.md"), "x.md").is_err());
     }
 }

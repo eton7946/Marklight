@@ -27,10 +27,13 @@
     "codemirror": "^6.0.2",
     "dompurify": "^3.5.1",
     "katex": "^0.19.1",
-    "mermaid": "^13.0.0"
+    "mermaid": "^13.0.0",
+    "turndown": "^7.2.5",
+    "turndown-plugin-gfm": "^1.0.2"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
+    "@types/turndown": "^5.0.6",
     "jsdom": "^31.3.0",
     "playwright-core": "^1.66.1",
     "typescript": "^5.9.0",

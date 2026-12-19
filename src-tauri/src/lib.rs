@@ -42,6 +42,33 @@ async fn list_directory(path: PathBuf) -> Result<Vec<Entry>, String> {
     marklight_core::list_directory(&path).map_err(|e| e.to_string())
 }
 
+fn path_string(result: Result<PathBuf, marklight_core::DocumentError>) -> Result<String, String> {
+    result
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn create_file(dir: PathBuf, name: String) -> Result<String, String> {
+    path_string(marklight_core::files::create_file(&dir, &name))
+}
+
+#[tauri::command]
+async fn create_directory(dir: PathBuf, name: String) -> Result<String, String> {
+    path_string(marklight_core::files::create_directory(&dir, &name))
+}
+
+#[tauri::command]
+async fn rename_path(path: PathBuf, new_name: String) -> Result<String, String> {
+    path_string(marklight_core::files::rename(&path, &new_name))
+}
+
+/// 移到資源回收筒，不是直接刪除。
+#[tauri::command]
+async fn trash_path(path: PathBuf) -> Result<(), String> {
+    marklight_core::files::move_to_trash(&path).map_err(|e| e.to_string())
+}
+
 /// 存下貼上的圖片。圖片資料走原始位元組傳輸（不經 JSON），
 /// 目的資料夾與檔名放在標頭裡，值經過 URL 編碼以容納中文。
 #[tauri::command]
@@ -157,6 +184,10 @@ pub fn run() {
             open_document,
             save_document,
             list_directory,
+            create_file,
+            create_directory,
+            rename_path,
+            trash_path,
             save_image,
             import_image,
             print_window,

@@ -12,6 +12,12 @@ pub enum DocumentError {
     Io(#[from] std::io::Error),
     #[error("檔案不是有效的 UTF-8 文字")]
     NotUtf8,
+    #[error("名稱不能使用：{0}")]
+    InvalidName(String),
+    #[error("已經有同名的項目：{0}")]
+    AlreadyExists(String),
+    #[error("無法移到資源回收筒：{0}")]
+    Trash(String),
 }
 
 /// 檔案原本使用的換行符號。
