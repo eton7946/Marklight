@@ -38,7 +38,12 @@ import {
 import { tags as t } from "@lezer/highlight";
 
 import { formatKeymap } from "./format";
-import { livePreview } from "./live-preview";
+import {
+  type DocumentContext,
+  documentContext,
+  linkClick,
+  livePreview,
+} from "./live-preview";
 
 export type EditorMode = "live" | "source";
 
@@ -74,10 +79,12 @@ const modeExtensions: Record<EditorMode, Extension> = {
 };
 
 const modeCompartment = new Compartment();
+const contextCompartment = new Compartment();
 
 export interface EditorOptions {
   text: string;
   mode: EditorMode;
+  context: DocumentContext;
   /** 應用程式層級的快捷鍵（開檔、存檔等），優先於編輯器內建鍵位。 */
   appKeymap: KeyBinding[];
   onChange: () => void;
@@ -100,6 +107,8 @@ export function createEditorState(options: EditorOptions): EditorState {
       highlightSelectionMatches(),
       EditorView.lineWrapping,
       markdown({ base: markdownLanguage, codeLanguages: languages }),
+      contextCompartment.of(documentContext.of(options.context)),
+      linkClick,
       modeCompartment.of(modeExtensions[options.mode]),
       keymap.of([
         ...closeBracketsKeymap,
@@ -119,5 +128,12 @@ export function createEditorState(options: EditorOptions): EditorState {
 export function setEditorMode(view: EditorView, mode: EditorMode) {
   view.dispatch({
     effects: modeCompartment.reconfigure(modeExtensions[mode]),
+  });
+}
+
+/** 文件路徑改變（例如另存新檔）後更新，相對路徑的圖片才會重新解析。 */
+export function setDocumentContext(view: EditorView, context: DocumentContext) {
+  view.dispatch({
+    effects: contextCompartment.reconfigure(documentContext.of(context)),
   });
 }

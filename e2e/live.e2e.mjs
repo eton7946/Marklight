@@ -14,13 +14,14 @@ const browser = await chromium.launch({
   channel: process.env.E2E_CHANNEL ?? "chrome",
   args: ["--no-sandbox"],
 });
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+const page = await browser.newPage({ viewport: { width: 1100, height: 1500 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 
 // 假的 Tauri 後端：只提供介面啟動需要的指令
 await page.addInitScript((text) => {
   window.__saved = null;
+  window.__opened = [];
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },
@@ -36,6 +37,9 @@ await page.addInitScript((text) => {
           return { path: args.path, text, lineEnding: "lf", bom: false };
         case "save_document":
           window.__saved = args.document.text;
+          return null;
+        case "plugin:opener|open_url":
+          window.__opened.push(args.url);
           return null;
         case "analyze":
           return {
@@ -77,8 +81,48 @@ try {
   assert.equal(await visible("# Marklight"), false, "標題的 # 應該隱藏");
   assert.equal(await visible("https://example.com"), false, "連結網址應該隱藏");
   assert.equal(await page.locator(".ml-task").count(), 2, "兩個核取方塊");
-  assert.equal(await page.locator(".ml-bullet").count(), 3, "三個圓點");
+  assert.equal(await page.locator(".ml-bullet").count(), 4, "四個圓點");
   assert.equal(await page.locator(".ml-hr").count(), 1, "一條分隔線");
+
+  // 1b. 程式碼圍欄收合；巢狀清單逐層縮排
+  const collapsed = page.locator(".ml-fence-collapsed");
+  assert.equal(await collapsed.count(), 3, "三行圍欄收合");
+  const heights = await collapsed.evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().height),
+  );
+  assert.ok(heights.every((h) => h <= 8), `收合的圍欄行高度應很小：${heights}`);
+  assert.equal(
+    (await page.locator(".ml-fence-lang").innerText()).trim(),
+    "rust",
+    "開頭圍欄只留語言名稱",
+  );
+  const lefts = await page
+    .locator(".ml-bullet")
+    .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
+  assert.ok(
+    lefts[2] - lefts[1] >= 20 && lefts[3] - lefts[2] >= 20,
+    `巢狀清單每層至少縮排 20px，實際位置 ${lefts}`,
+  );
+  await clickText("println");
+  assert.equal(await visible("```rust"), true, "游標進入程式碼區塊後顯示圍欄");
+  assert.equal(await collapsed.count(), 2, "所在區塊的圍欄展開");
+  await shot("01b-cursor-in-code");
+  // 從區塊上方一路按方向鍵穿過，游標不應卡在收合的圍欄行
+  await clickText("第二行");
+  for (let i = 0; i < 9; i++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("X");
+  await page.keyboard.press("Backspace");
+  await page.locator(".cm-line", { hasText: "結尾段落" }).click();
+
+  // 1c. Ctrl+點擊連結
+  await page.locator(".ml-link", { hasText: "連結" }).first().click({ modifiers: ["Control"] });
+  assert.deepEqual(await page.evaluate(() => window.__opened), ["https://example.com"]);
+  await page.locator(".ml-link", { hasText: "跳到結尾" }).click({ modifiers: ["Control"] });
+  const headLine = await page.evaluate(
+    () => document.querySelector(".cm-activeLine, .cm-line.ml-h2:last-of-type")?.textContent,
+  );
+  assert.equal(await visible("## 結尾"), true, `錨點連結應跳到標題行（${headLine}）`);
+  await page.locator(".cm-line", { hasText: "結尾段落" }).click();
 
   // 2. 不編輯直接存檔，內容完全相同
   assert.equal(await save(), sample, "未編輯存檔應與原檔相同");
