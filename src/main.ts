@@ -46,6 +46,7 @@ import {
 import { type DocumentContext, linkTargetAt } from "./live-preview";
 import { renderMath, replaceMathElements } from "./math";
 import { addRecent, describeRecent, removeRecent } from "./recent";
+import { clampTocDepth } from "./editor-options";
 import { loadSettings, saveSettings } from "./settings";
 import {
   cacheTheme,
@@ -220,7 +221,13 @@ document.addEventListener("keydown", (event) => {
 });
 
 function viewModes() {
-  return { focus: settings.focusMode, typewriter: settings.typewriterMode };
+  return {
+    focus: settings.focusMode,
+    typewriter: settings.typewriterMode,
+    smartPunctuation: settings.smartPunctuation,
+    codeLineNumbers: settings.codeLineNumbers,
+    tocDepth: settings.tocDepth,
+  };
 }
 
 function toggleView(key: "focusMode" | "typewriterMode") {
@@ -539,11 +546,17 @@ void getCurrentWebview().onDragDropEvent((event) => {
 
 // ---- 匯出 ----------------------------------------------------------------
 
+/** 匯出時跟著偏好設定走的選項。 */
+const exportOptions = () => ({
+  codeLineNumbers: settings.codeLineNumbers,
+  tocDepth: settings.tocDepth,
+});
+
 const exportName = () => fileName(doc.path).replace(/\.[^.]+$/, "");
 
 async function exportHtml() {
   const { html } = await backend.analyze(currentText(), settings.syntax);
-  const body = await prepareExportBody(html);
+  const body = await prepareExportBody(html, exportOptions());
   const path = await save({
     filters: [{ name: "HTML", extensions: ["html"] }],
     defaultPath: doc.path ? doc.path.replace(/\.[^.\\/]+$/, ".html") : `${exportName()}.html`,
@@ -619,7 +632,7 @@ async function exportImage() {
   setStatus("正在產生圖片…");
   try {
     const { html } = await backend.analyze(currentText(), settings.syntax);
-    const body = await prepareExportBody(html);
+    const body = await prepareExportBody(html, exportOptions());
     // 圖片一律內嵌：畫進圖片的內容不能再去讀別的檔案
     const missing = await embedLocalImages(
       body,
@@ -646,6 +659,7 @@ async function exportImage() {
 async function exportPdf() {
   const { html } = await backend.analyze(currentText(), settings.syntax);
   const body = await prepareExportBody(html, {
+    ...exportOptions(),
     // 本機圖片的相對路徑要換成 WebView 載得到的網址
     mapImageSrc: (src) => {
       const local = resolveLocalPath(src, doc.path);
@@ -1046,6 +1060,9 @@ $("setting-reload-themes").addEventListener("click", async () => {
 });
 
 const autoSaveBox = $<HTMLInputElement>("setting-autosave");
+const smartBox = $<HTMLInputElement>("setting-smart-punctuation");
+const lineNumberBox = $<HTMLInputElement>("setting-line-numbers");
+const tocDepthSelect = $<HTMLSelectElement>("setting-toc-depth");
 const embedBox = $<HTMLInputElement>("setting-embed-images");
 const keyList = $("setting-keys");
 /** 正在等使用者按下新按鍵的指令代號。 */
@@ -1169,6 +1186,9 @@ function openSettings() {
   void refreshThemeList();
   cssInput.value = settings.customCss;
   autoSaveBox.checked = settings.autoSave;
+  smartBox.checked = settings.smartPunctuation;
+  lineNumberBox.checked = settings.codeLineNumbers;
+  tocDepthSelect.value = String(settings.tocDepth);
   embedBox.checked = settings.exportEmbedImages;
   capturing = null;
   renderKeyList();
@@ -1183,6 +1203,11 @@ settingsDialog.addEventListener("change", (event) => {
   } else if (target === cssInput) {
     settings.customCss = cssInput.value;
     applyAppearance();
+  } else if (target === smartBox || target === lineNumberBox || target === tocDepthSelect) {
+    settings.smartPunctuation = smartBox.checked;
+    settings.codeLineNumbers = lineNumberBox.checked;
+    settings.tocDepth = clampTocDepth(Number(tocDepthSelect.value));
+    setViewModes(view, viewModes());
   } else if (target === embedBox) {
     settings.exportEmbedImages = embedBox.checked;
   } else if (target === autoSaveBox) {

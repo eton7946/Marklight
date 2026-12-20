@@ -7,6 +7,8 @@ import {
   highlightCodeBlocks,
   htmlDocument,
   imageScale,
+  numberCodeLines,
+  prepareExportBody,
 } from "../src/export";
 
 function holder(html: string): HTMLElement {
@@ -129,5 +131,58 @@ describe("imageScale", () => {
     expect(imageScale(5000, 5000)).toBe(1.5);
     expect(imageScale(8000, 8000)).toBe(1);
     expect(imageScale(9000, 9000)).toBeNull();
+  });
+});
+
+describe("numberCodeLines", () => {
+  it("每一行包起來並編號，文字內容不變", () => {
+    const root = holder("<pre><code></code></pre>");
+    const source = "one\n\nthree\n";
+    root.querySelector("code")!.textContent = source;
+    numberCodeLines(root);
+    const lines = [...root.querySelectorAll<HTMLElement>(".line")];
+    expect(lines.map((l) => l.dataset.line)).toEqual(["1", "2", "3"]);
+    expect(lines.map((l) => l.textContent)).toEqual(["one\n", "\n", "three\n"]);
+    expect(root.querySelector("code")!.textContent).toBe(source);
+    expect(root.querySelector("pre")!.classList.contains("numbered")).toBe(true);
+  });
+
+  it("跨行的上色片段在換行處切開，各行保有顏色", () => {
+    const root = holder(
+      '<pre><code><span class="tok-comment">/* a\n   b */</span> x\n<span class="tok-keyword">let</span></code></pre>',
+    );
+    numberCodeLines(root);
+    const lines = [...root.querySelectorAll(".line")];
+    expect(lines.map((l) => l.innerHTML)).toEqual([
+      '<span class="tok-comment">/* a</span>\n',
+      '<span class="tok-comment">   b */</span> x\n',
+      '<span class="tok-keyword">let</span>',
+    ]);
+  });
+
+  it("公式區塊不編號", () => {
+    const root = holder('<pre><code data-math-style="display">a+b</code></pre>');
+    numberCodeLines(root);
+    expect(root.querySelector(".line")).toBeNull();
+  });
+});
+
+describe("prepareExportBody 的選項", () => {
+  const html =
+    '<p>[toc]</p><h1 id="a">一</h1><h2 id="b">二</h2><h3 id="c">三</h3><pre><code>x\ny\n</code></pre>';
+
+  it("目錄只列到指定的層級", async () => {
+    const all = await prepareExportBody(html);
+    expect([...all.querySelectorAll(".toc a")].map((a) => a.textContent)).toEqual(["一", "二", "三"]);
+    expect(all.querySelector(".line")).toBeNull();
+    const two = await prepareExportBody(html, { tocDepth: 2 });
+    expect([...two.querySelectorAll(".toc a")].map((a) => a.textContent)).toEqual(["一", "二"]);
+    // 標題本身還在，只是不列進目錄
+    expect(two.querySelector("h3")?.textContent).toBe("三");
+  });
+
+  it("程式碼行號", async () => {
+    const body = await prepareExportBody(html, { codeLineNumbers: true });
+    expect([...body.querySelectorAll<HTMLElement>(".line")].map((l) => l.dataset.line)).toEqual(["1", "2"]);
   });
 });

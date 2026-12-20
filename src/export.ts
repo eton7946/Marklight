@@ -47,6 +47,11 @@ mark { background: #fff3a3; }
 .tok-link, .tok-url { color: #2f6fde; }
 .tok-invalid { color: #cf222e; }
 li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.4em; }
+pre.numbered .line { display: block; position: relative; padding-left: 3.4em; }
+pre.numbered .line::before {
+  content: attr(data-line); position: absolute; left: 0; width: 2.4em;
+  text-align: right; color: #8b929c; user-select: none;
+}
 .math-display { margin: 1em 0; text-align: center; overflow-x: auto; }
 .diagram { margin: 1em 0; text-align: center; }
 .diagram svg { max-width: 100%; height: auto; }
@@ -130,6 +135,51 @@ export async function highlightCodeBlocks(root: ParentNode): Promise<void> {
 export interface ExportOptions {
   /** 把圖片位置換成別的網址；列印時用來把本機相對路徑轉成 WebView 載得到的網址。 */
   mapImageSrc?: (src: string) => string;
+  /** 程式碼區塊加上行號。 */
+  codeLineNumbers?: boolean;
+  /** `[toc]` 目錄顯示到第幾層標題；沒給就全部顯示。 */
+  tocDepth?: number;
+}
+
+/**
+ * 把程式碼區塊的內容一行一行包起來並標上行號（由樣式表顯示）。
+ * 上色後的片段如果跨行（多行註解、字串），會在換行處切開，各行保有原本的顏色。
+ */
+export function numberCodeLines(root: ParentNode): void {
+  for (const code of root.querySelectorAll<HTMLElement>("pre > code")) {
+    if (code.hasAttribute("data-math-style")) continue;
+    const lines: HTMLElement[] = [];
+    const newLine = () => {
+      const line = document.createElement("span");
+      line.className = "line";
+      line.dataset.line = String(lines.length + 1);
+      lines.push(line);
+      return line;
+    };
+    let line = newLine();
+    for (const node of [...code.childNodes]) {
+      const parts = (node.textContent ?? "").split("\n");
+      parts.forEach((part, index) => {
+        if (index > 0) {
+          // 換行字元留在行尾：複製匯出的程式碼時才有換行
+          line.append("\n");
+          line = newLine();
+        }
+        if (part === "") return;
+        if (node instanceof HTMLElement) {
+          const piece = node.cloneNode(false) as HTMLElement;
+          piece.textContent = part;
+          line.append(piece);
+        } else {
+          line.append(part);
+        }
+      });
+    }
+    // 內容以換行結尾時，最後會多出一個空行，不算
+    if (lines.length > 1 && lines[lines.length - 1].childNodes.length === 0) lines.pop();
+    code.replaceChildren(...lines);
+    code.parentElement!.classList.add("numbered");
+  }
 }
 
 /**
@@ -159,7 +209,10 @@ export async function prepareExportBody(
     code.parentElement!.replaceWith(figure);
   }
 
-  const headings = [...root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6")];
+  const depth = options.tocDepth ?? 6;
+  const headings = [...root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6")].filter(
+    (h) => Number(h.tagName[1]) <= depth,
+  );
   for (const p of root.querySelectorAll("p")) {
     if (!/^\[toc\]$/i.test((p.textContent ?? "").trim())) continue;
     const nav = document.createElement("nav");
@@ -178,6 +231,7 @@ export async function prepareExportBody(
   }
 
   await highlightCodeBlocks(root);
+  if (options.codeLineNumbers) numberCodeLines(root);
 
   if (options.mapImageSrc) {
     for (const img of root.querySelectorAll("img")) {
