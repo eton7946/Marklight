@@ -17,7 +17,7 @@ import {
   setSyntaxSettings,
   setViewModes,
 } from "./editor";
-import { selectedText } from "./copy";
+import { selectedText, writeTextLater } from "./copy";
 import {
   clipboardHtml,
   embedLocalImages,
@@ -593,13 +593,8 @@ async function exportWithPandoc(format: backend.PandocFormat) {
 /** 把選取的內容（沒有選取就是整份文件）轉成 HTML，以原始碼的形式放進剪貼簿。 */
 async function copyHtmlSource() {
   const markdown = selectedText(view) || currentText();
-  try {
-    const { html } = await backend.analyze(markdown, settings.syntax);
-    await navigator.clipboard.writeText(clipboardHtml(html));
-    setStatus("已複製 HTML 原始碼");
-  } catch {
-    setStatus("無法寫入剪貼簿");
-  }
+  const html = backend.analyze(markdown, settings.syntax).then((result) => clipboardHtml(result.html));
+  setStatus((await writeTextLater(html)) ? "已複製 HTML 原始碼" : "無法寫入剪貼簿");
 }
 
 /** 匯出 PDF：排好版後開啟系統列印對話框，在裡面選「另存為 PDF」。 */

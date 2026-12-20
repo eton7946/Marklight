@@ -3,7 +3,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { richCopy, selectedText, writeRichClipboard } from "../src/copy";
+import { richCopy, selectedText, writeRichClipboard, writeTextLater } from "../src/copy";
 import { documentContext } from "../src/live-preview";
 
 function viewOf(doc: string, ranges: [number, number][], render = vi.fn(async (md: string) => `<p>${md}</p>`)) {
@@ -114,5 +114,21 @@ describe("writeRichClipboard", () => {
   it("轉換失敗時回傳 false，不丟出例外", async () => {
     fakeClipboard();
     expect(await writeRichClipboard("a", Promise.reject(new Error("壞了")))).toBe(false);
+  });
+});
+
+describe("writeTextLater", () => {
+  it("寫入在轉換完成前就開始，內容稍後補上", async () => {
+    const written = fakeClipboard();
+    let finish!: (value: string) => void;
+    const done = writeTextLater(new Promise<string>((resolve) => (finish = resolve)));
+    finish("<h1>標題</h1>");
+    expect(await done).toBe(true);
+    expect(written).toEqual([{ "text/plain": "<h1>標題</h1>" }]);
+  });
+
+  it("轉換失敗時回傳 false", async () => {
+    fakeClipboard();
+    expect(await writeTextLater(Promise.reject(new Error("壞了")))).toBe(false);
   });
 });

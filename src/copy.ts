@@ -33,6 +33,27 @@ export async function writeRichClipboard(text: string, html: Promise<string>): P
   }
 }
 
+/**
+ * 把稍後才算得出來的文字寫進剪貼簿。寫入的動作要在使用者按下去的當下就開始，
+ * 等轉換完才呼叫的話，有些 WebView 會因為「不是使用者觸發的」而拒絕。
+ */
+export async function writeTextLater(text: Promise<string>): Promise<boolean> {
+  try {
+    if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/plain": text.then((value) => new Blob([value], { type: "text/plain" })),
+        }),
+      ]);
+    } else {
+      await navigator.clipboard.writeText(await text);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const richCopy = EditorView.domEventHandlers({
   copy: (_event, view) => (enrich(view), false),
   cut: (_event, view) => (enrich(view), false),

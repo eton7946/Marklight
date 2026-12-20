@@ -238,7 +238,7 @@ Marklight 是一個以 Rust 為核心的所見即所得 Markdown 編輯器，功
 ### Pandoc 匯出、複製成 HTML
 
 - **Pandoc 匯出**（`crates/marklight-core/src/pandoc.rs`）：檔案選單可以匯出 Word、OpenDocument、RTF、EPUB、LaTeX。Marklight 不內含 Pandoc，用的是使用者自己安裝的那一份；找不到時先說明怎麼安裝，不會讓人選完存檔位置才發現不能用。Markdown 原文從標準輸入交給 Pandoc，參數都是固定值或檔案路徑，不經過命令殼層。文件所在的資料夾會告訴 Pandoc，相對路徑的圖片才找得到。
-- 限制：Mermaid 圖表與 `[toc]` 是 Marklight 自己處理的，Pandoc 不認得，匯出後會是程式碼區塊與原文。
+- 限制：Mermaid 圖表與 `[toc]` 是 Marklight 自己處理的，Pandoc 不認得，匯出後會是程式碼區塊與原文。標記（`==文字==`）在 Pandoc 的 GFM 輸入不支援，會保留等號。`$…$` 一律當成公式（Pandoc 沒辦法只開公式區塊），和偏好設定裡的行內公式開關無關。
 - **複製成 HTML**（`src/copy.ts`）：複製或剪下有格式的內容時，剪貼簿同時放 Markdown 原文與轉換後的 HTML，貼到 Word、郵件會保留標題、粗體、表格；貼到純文字的地方仍是 Markdown。公式會換回 TeX 原文。系統剪貼簿不支援時只放純文字。
 - 編輯選單另有「複製成 HTML 原始碼」，把 HTML 標記本身當成文字複製。
 - 還沒在實機上確認：Windows 上找不找得到剛安裝的 Pandoc（要重新啟動 Marklight）、各平台 WebView 是否允許寫入 HTML 格式的剪貼簿。
