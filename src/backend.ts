@@ -91,3 +91,27 @@ export const trashPath = (path: string) => invoke<void>("trash_path", { path });
 
 /** 把本機圖片讀成 data: 網址（匯出時內嵌用）。 */
 export const imageDataUri = (path: string) => invoke<string>("image_data_uri", { path });
+
+export interface SearchOptions {
+  caseSensitive?: boolean;
+  regex?: boolean;
+}
+
+export interface SearchMatch {
+  line: number;
+  /** 以下位置的單位都是 UTF-16 碼元，和 JavaScript 的字串索引一致。 */
+  column: number;
+  length: number;
+  preview: string;
+  previewStart: number;
+  previewLength: number;
+}
+
+export interface SearchResults {
+  files: { path: string; name: string; matches: SearchMatch[] }[];
+  total: number;
+  truncated: boolean;
+}
+
+export const searchDirectory = (root: string, query: string, options: SearchOptions) =>
+  invoke<SearchResults>("search_directory", { root, query, options });

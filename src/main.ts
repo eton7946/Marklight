@@ -43,8 +43,10 @@ import { type DocumentContext, linkTargetAt } from "./live-preview";
 import { renderMath, replaceMathElements } from "./math";
 import { addRecent, describeRecent, removeRecent } from "./recent";
 import { type Theme, loadSettings, saveSettings } from "./settings";
+import { SearchPanel } from "./search-panel";
 import { insertTable } from "./table-widget";
 import { countWords, readingMinutes } from "./word-count";
+import { stepZoom, zoomLabel } from "./zoom";
 import type { Heading, LineEnding } from "./backend";
 
 const MD_FILTER = [{ name: "Markdown", extensions: ["md", "markdown", "txt"] }];
@@ -62,6 +64,8 @@ const els = {
   message: $("status-message"),
   count: $("status-count"),
   selection: $("status-selection"),
+  zoom: $("status-zoom"),
+  search: $("search"),
   eol: $("status-eol"),
   mode: $("status-mode"),
 };
@@ -143,6 +147,10 @@ function appCommands(): AppCommand[] {
     { id: "togglePreview", label: "顯示或隱藏預覽", defaultKey: "Mod-Shift-p", run: act(() => togglePane("preview")) },
     { id: "focusMode", label: "專注模式", defaultKey: "F8", run: act(() => toggleView("focusMode")) },
     { id: "typewriterMode", label: "打字機模式", defaultKey: "F9", run: act(() => toggleView("typewriterMode")) },
+    { id: "searchFiles", label: "在資料夾中搜尋", defaultKey: "Mod-Shift-f", run: act(focusSearch) },
+    { id: "zoomIn", label: "放大", defaultKey: "Mod-Shift-=", run: act(() => setZoom(stepZoom(settings.zoom, 1))) },
+    { id: "zoomOut", label: "縮小", defaultKey: "Mod-Shift--", run: act(() => setZoom(stepZoom(settings.zoom, -1))) },
+    { id: "zoomReset", label: "實際大小", defaultKey: "Mod-Shift-9", run: act(() => setZoom(1)) },
     { id: "exportHtml", label: "匯出 HTML", defaultKey: "", run: act(exportHtml) },
     { id: "exportPdf", label: "匯出 PDF", defaultKey: "", run: act(exportPdf) },
     ...formatCommands,
@@ -669,15 +677,64 @@ async function openRecentFolder(path: string) {
 }
 
 
-function showTab(tab: "files" | "outline") {
+type SidebarTab = "files" | "outline" | "search";
+
+function showTab(tab: SidebarTab) {
   els.sidebar.dataset.tab = tab;
   for (const button of els.sidebar.querySelectorAll<HTMLElement>("[role=tab]")) {
     button.setAttribute("aria-selected", String(button.dataset.tab === tab));
   }
 }
 
+// ---- 跨檔案搜尋 ----------------------------------------------------------
+
+const searchPanel = new SearchPanel({
+  container: els.search,
+  getRoot: () => fileTree.rootPath,
+  search: backend.searchDirectory,
+  onOpen: (path, match) => void openAt(path, match.line, match.column, match.length),
+});
+
+function focusSearch() {
+  els.workspace.classList.remove("hide-sidebar");
+  showTab("search");
+  searchPanel.focus();
+}
+
+/** 開啟檔案並選取指定的位置（搜尋結果用）。行號從 1 起算，欄位是該行內的字串索引。 */
+async function openAt(path: string, line: number, column: number, length: number) {
+  // 已經開著的檔案不重新載入：有未儲存的修改時，重載會把它們丟掉
+  if (doc.path !== path) {
+    if (!(await confirmDiscard())) return;
+    await openPath(path);
+    if (doc.path !== path) return; // 開啟失敗
+  }
+  const { doc: text } = view.state;
+  const target = text.line(Math.min(Math.max(line, 1), text.lines));
+  const from = Math.min(target.from + column, target.to);
+  const to = Math.min(from + length, target.to);
+  view.dispatch({
+    selection: { anchor: from, head: to },
+    effects: EditorView.scrollIntoView(from, { y: "center" }),
+  });
+  view.focus();
+}
+
+// ---- 縮放 ----------------------------------------------------------------
+
+/** 用 WebView 原生的縮放，整個介面（含選單與側欄）一起放大縮小。 */
+function setZoom(zoom: number) {
+  settings.zoom = zoom;
+  saveSettings(settings);
+  els.zoom.textContent = zoom === 1 ? "" : zoomLabel(zoom);
+  void getCurrentWebview()
+    .setZoom(zoom)
+    .catch((err) => setStatus(`無法縮放：${err}`));
+}
+
 async function showFolder(path: string, remember = true) {
   const ok = await fileTree.setRoot(path);
+  searchPanel.refresh();
   fileTree.setActive(doc.path);
   if (ok && remember) {
     settings.folder = path;
@@ -695,7 +752,10 @@ async function openFolder() {
 
 els.sidebar.querySelector(".tabs")!.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLElement>("button");
-  if (button?.dataset.tab) showTab(button.dataset.tab as "files" | "outline");
+  if (button?.dataset.tab) {
+    showTab(button.dataset.tab as SidebarTab);
+    if (button.dataset.tab === "search") searchPanel.focus();
+  }
   else if (button?.dataset.action === "refreshFiles") void fileTree.refresh();
 });
 
@@ -1029,6 +1089,7 @@ const menuBar = createMenuBar(
         { separator: true },
         builtin("selectAll", "全選", "Mod-a", () => selectAll(view)),
         builtin("find", "尋找與取代", "Mod-f", () => openSearchPanel(view)),
+        ...commandItems(["searchFiles"]),
       ],
     },
     {
@@ -1053,7 +1114,10 @@ const menuBar = createMenuBar(
       label: "檢視",
       items: () =>
         commandItems(
-          ["toggleMode", "-", "toggleSidebar", "togglePreview", "-", "focusMode", "typewriterMode"],
+          [
+            "toggleMode", "-", "toggleSidebar", "togglePreview", "-", "focusMode", "typewriterMode",
+            "-", "zoomIn", "zoomOut", "zoomReset",
+          ],
           {
             toggleMode: mode === "source",
             toggleSidebar: !els.workspace.classList.contains("hide-sidebar"),
@@ -1138,6 +1202,7 @@ void appWindow.onCloseRequested(async (event) => {
 });
 
 applyAppearance();
+if (settings.zoom !== 1) setZoom(settings.zoom);
 showTab("outline");
 updateTitle();
 void refreshAnalysis();

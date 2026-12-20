@@ -42,6 +42,21 @@ async fn list_directory(path: PathBuf) -> Result<Vec<Entry>, String> {
     marklight_core::list_directory(&path).map_err(|e| e.to_string())
 }
 
+/// 跨檔案搜尋。資料夾大的時候要讀很多檔案，放到背景執行緒，不卡住介面。
+#[tauri::command]
+async fn search_directory(
+    root: PathBuf,
+    query: String,
+    options: Option<marklight_core::search::SearchOptions>,
+) -> Result<marklight_core::search::SearchResults, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        marklight_core::search::search_directory(&root, &query, &options.unwrap_or_default())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn path_string(result: Result<PathBuf, marklight_core::DocumentError>) -> Result<String, String> {
     result
         .map(|p| p.to_string_lossy().into_owned())
@@ -190,6 +205,7 @@ pub fn run() {
             open_document,
             save_document,
             list_directory,
+            search_directory,
             create_file,
             create_directory,
             rename_path,
