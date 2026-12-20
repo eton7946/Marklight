@@ -9,7 +9,7 @@ import { markdownExtensions } from "../src/markdown-ext";
 function nodes(
   source: string,
   name: string,
-  settings = { inlineMath: true, highlight: true },
+  settings: Parameters<typeof markdownExtensions>[0] = { inlineMath: true, highlight: true },
 ) {
   const state = EditorState.create({
     doc: source,
@@ -206,5 +206,63 @@ describe("front matter 的增量解析", () => {
     expect(names(state)[0]).toBe("FrontMatter");
     state = state.update({ changes: { from: 13, to: 17 } }).state;
     expect(names(state)[0]).toBe("HorizontalRule");
+  });
+});
+
+describe("GitLab 風格的行內公式", () => {
+  const on = { mathCode: true };
+
+  it("$`…`$", () => {
+    expect(nodes("面積 $`\\pi r^2`$ 與 $`a`$", "InlineMath", on)).toEqual(["$`\\pi r^2`$", "$`a`$"]);
+    expect(nodes("面積 $`x`$", "InlineCode", on)).toEqual([]);
+  });
+
+  it("沒有結尾、內容是空的、設定關閉時不算", () => {
+    expect(nodes("$`x` 沒有結尾", "InlineMath", on)).toEqual([]);
+    expect(nodes("$``$", "InlineMath", on)).toEqual([]);
+    expect(nodes("$`x`$", "InlineMath", {})).toEqual([]);
+  });
+
+  it("一般的行內程式碼不受影響", () => {
+    expect(nodes("價格 $5 與 `code`", "InlineCode", on)).toEqual(["`code`"]);
+  });
+});
+
+describe("LaTeX 風格的分隔符號", () => {
+  const on = { mathBrackets: true };
+
+  it("行內 \\(…\\) 與 \\[…\\]", () => {
+    expect(nodes("質能 \\(E = mc^2\\) 與 \\[a + b\\] 結束", "InlineMath", on)).toEqual([
+      "\\(E = mc^2\\)",
+      "\\[a + b\\]",
+    ]);
+  });
+
+  it("公式裡的反斜線指令與換行符號不會被當成結尾", () => {
+    expect(nodes("\\(\\frac{a}{b} \\\\ \\left( x \\right)\\)", "InlineMath", on)).toEqual([
+      "\\(\\frac{a}{b} \\\\ \\left( x \\right)\\)",
+    ]);
+  });
+
+  it("區塊：\\[ 與 \\] 各佔一行", () => {
+    const src = "前\n\n\\[\n\\int_0^1 x\\,dx\n\\]\n\n後";
+    expect(nodes(src, "BlockMath", on)).toEqual(["\\[\n\\int_0^1 x\\,dx\n\\]"]);
+    expect(nodes(src, "InlineMath", on)).toEqual([]);
+  });
+
+  it("內容不當成 Markdown", () => {
+    expect(nodes("\\(a*b*c\\)", "Emphasis", on)).toEqual([]);
+    expect(nodes("\\[\n# x\n\\]", "ATXHeading1", on)).toEqual([]);
+  });
+
+  it("設定關閉時，\\( 仍是一般的跳脫字元", () => {
+    expect(nodes("\\(x\\)", "InlineMath", {})).toEqual([]);
+    expect(nodes("\\(x\\)", "Escape", {})).toEqual(["\\(", "\\)"]);
+  });
+
+  it("沒有結尾或內容是空的不算；其他跳脫字元照舊", () => {
+    expect(nodes("\\(沒有結尾", "InlineMath", on)).toEqual([]);
+    expect(nodes("\\(\\)", "InlineMath", on)).toEqual([]);
+    expect(nodes("\\* 不是清單", "Escape", on)).toEqual(["\\*"]);
   });
 });

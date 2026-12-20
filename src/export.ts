@@ -2,7 +2,7 @@
 // 或放進列印專用的區域交給系統列印（另存成 PDF）。
 
 import { renderDiagram } from "./diagram";
-import { renderMathML } from "./math";
+import { renderMathML, replaceMathElements } from "./math";
 
 /** 匯出文件的樣式：固定亮色，內嵌在輸出的 HTML 裡。 */
 export const EXPORT_CSS = `
@@ -93,13 +93,7 @@ export async function prepareExportBody(
   // 來源是 Rust 核心的輸出，文件裡的原始 HTML 已在核心經過白名單消毒
   root.innerHTML = coreHtml;
 
-  for (const el of root.querySelectorAll<HTMLElement>("[data-math-style]")) {
-    const display = el.dataset.mathStyle === "display";
-    const holder = document.createElement(display ? "div" : "span");
-    holder.className = display ? "math-display" : "math-inline";
-    holder.innerHTML = renderMathML((el.textContent ?? "").trim(), display);
-    el.replaceWith(holder);
-  }
+  replaceMathElements(root, renderMathML);
 
   for (const code of root.querySelectorAll<HTMLElement>("pre > code.language-mermaid")) {
     const figure = document.createElement("div");

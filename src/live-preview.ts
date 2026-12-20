@@ -98,14 +98,18 @@ class CheckboxWidget extends WidgetType {
     return other.checked === this.checked;
   }
   toDOM(view: EditorView) {
+    // 外層固定寬度，後面的文字才有固定的起點（換行後的對齊要靠它）
+    const wrap = document.createElement("span");
+    wrap.className = "ml-task-box";
     const box = document.createElement("input");
     box.type = "checkbox";
     box.className = "ml-task";
     box.checked = this.checked;
+    wrap.append(box);
     box.addEventListener("mousedown", (event) => {
       event.preventDefault();
       // 點擊當下再查位置，避免文件改動後用到舊的偏移量
-      const pos = view.posAtDOM(box);
+      const pos = view.posAtDOM(wrap);
       const marker = view.state.sliceDoc(pos, pos + 3);
       if (!/^\[[ xX]\]$/.test(marker)) return;
       view.dispatch({
@@ -116,7 +120,7 @@ class CheckboxWidget extends WidgetType {
         },
       });
     });
-    return box;
+    return wrap;
   }
   ignoreEvent() {
     return false;
@@ -302,12 +306,11 @@ function imageUrl(state: EditorState, raw: string): string | null {
   return local ? context.toAssetUrl(local) : null;
 }
 
-function isMermaid(state: EditorState, node: SyntaxNode): boolean {
+/** 這個圍欄程式碼區塊是否會被整塊換成圖表或公式。判斷要和 block-preview.ts 一致。 */
+function rendersAsWidget(state: EditorState, node: SyntaxNode): boolean {
   const info = node.getChild("CodeInfo");
-  return (
-    info !== null &&
-    state.sliceDoc(info.from, info.to).trim().toLowerCase() === "mermaid"
-  );
+  const language = info ? state.sliceDoc(info.from, info.to).trim().toLowerCase() : "";
+  return language === "mermaid" || (language === "math" && state.facet(syntaxFacet).mathCode);
 }
 
 /** 選取範圍是否碰到 [from, to]（含邊界）。 */
@@ -453,8 +456,8 @@ export function buildDecorations(
 
           case "FencedCode": {
             const active = onSameLines(state, from, to);
-            // 沒在編輯的 Mermaid 圖表由 block-preview.ts 整塊換成圖
-            if (!active && isMermaid(state, node)) return false;
+            // 沒在編輯的 Mermaid 圖表與 ```math 公式由 block-preview.ts 整塊換掉
+            if (!active && rendersAsWidget(state, node)) return false;
             lineClass(from, to, "ml-codeblock");
             const info = node.getChild("CodeInfo");
             for (const mark of node.getChildren("CodeMark")) {
@@ -714,6 +717,14 @@ function decorateImage(
   }
 }
 
+/** 標記後面的那個空白一起算進標記的範圍，標記的顯示寬度才能固定。 */
+function withMarkerSpace(state: EditorState, to: number): number {
+  return state.sliceDoc(to, to + 1) === " " ? to + 1 : to;
+}
+
+const bulletMark = Decoration.mark({ class: "ml-list-mark ml-list-bullet" });
+const orderedMark = Decoration.mark({ class: "ml-list-mark ml-list-ordered" });
+
 function decorateListItem(
   state: EditorState,
   node: SyntaxNode,
@@ -723,6 +734,7 @@ function decorateListItem(
   if (!mark) return;
   const active = onSameLines(state, mark.from, mark.to);
   const marker = node.getChild("Task")?.getChild("TaskMarker");
+  const markEnd = withMarkerSpace(state, mark.to);
 
   if (marker) {
     const checked = /x/i.test(state.sliceDoc(marker.from, marker.to));
@@ -731,12 +743,14 @@ function decorateListItem(
         class: checked ? "ml-task-line ml-task-done" : "ml-task-line",
       }).range(state.doc.lineAt(mark.from).from),
     );
-    if (!active) {
+    if (active) {
+      out.push(bulletMark.range(mark.from, Math.min(markEnd, marker.from)));
+    } else {
       out.push(hide.range(mark.from, marker.from));
       out.push(
         Decoration.replace({ widget: new CheckboxWidget(checked) }).range(
           marker.from,
-          marker.to,
+          withMarkerSpace(state, marker.to),
         ),
       );
     }
@@ -745,20 +759,23 @@ function decorateListItem(
 
   const isBullet = /^[-*+]$/.test(state.sliceDoc(mark.from, mark.to));
   if (isBullet && !active) {
-    out.push(
-      Decoration.replace({ widget: new BulletWidget() }).range(
-        mark.from,
-        mark.to,
-      ),
-    );
+    out.push(Decoration.replace({ widget: new BulletWidget() }).range(mark.from, markEnd));
   } else {
-    out.push(Decoration.mark({ class: "ml-list-mark" }).range(mark.from, mark.to));
+    out.push((isBullet ? bulletMark : orderedMark).range(mark.from, markEnd));
   }
 }
 
+/** 每個縮排空白的寬度（rem），要和樣式表裡 .ml-indent 的設定一致。 */
+const INDENT_REM = 0.75;
+/** 清單標記佔的固定寬度（em），要和樣式表裡的寬度一致。 */
+const BULLET_EM = 1.5;
+const ORDERED_EM = 2.25;
+
 /**
- * 清單的縮排空白在比例字型下太窄，層級看不出來；
- * 給行首空白套上固定寬度的樣式。程式碼區塊內的縮排不動。
+ * 清單的版面：
+ * - 行首的縮排空白在比例字型下太窄，套上固定寬度，層級才看得出來
+ * - 每一行加上懸掛縮排，文字太長換行後會對齊標記後面的文字，而不是縮回行首
+ * 程式碼區塊內的行不動；引用裡的清單不加懸掛縮排（引用自己有左邊的留白，兩者會打架）。
  */
 function decorateListIndent(
   state: EditorState,
@@ -766,20 +783,37 @@ function decorateListIndent(
   out: Range<Decoration>[],
 ) {
   const tree = syntaxTree(state);
+  let inQuote = false;
+  for (let at = list.parent; at; at = at.parent) {
+    if (at.name === "Blockquote") inQuote = true;
+  }
   const last = state.doc.lineAt(list.to).number;
   for (let n = state.doc.lineAt(list.from).number; n <= last; n++) {
     const line = state.doc.line(n);
-    const indent = /^[ \t]+/.exec(line.text)?.[0].length ?? 0;
-    if (indent === 0) continue;
+    const indent = /^[ \t]+/.exec(line.text)?.[0] ?? "";
     let inCode = false;
     for (
-      let at: SyntaxNode | null = tree.resolveInner(line.from + indent, 1);
+      let at: SyntaxNode | null = tree.resolveInner(line.from + indent.length, 1);
       at && at.from >= list.from;
       at = at.parent
     ) {
       if (at.name === "FencedCode" || at.name === "CodeBlock") inCode = true;
     }
-    if (!inCode) out.push(indentMark.range(line.from, line.from + indent));
+    if (inCode) continue;
+    if (indent) out.push(indentMark.range(line.from, line.from + indent.length));
+    if (inQuote || indent.includes("\t")) continue;
+
+    const rest = line.text.slice(indent.length);
+    const marker = /^\d+[.)] /.test(rest) ? ORDERED_EM : /^[-*+] /.test(rest) ? BULLET_EM : 0;
+    if (indent.length === 0 && marker === 0) continue;
+    const width = `${indent.length * INDENT_REM}rem + ${marker}em`;
+    out.push(
+      Decoration.line({
+        attributes: {
+          style: `padding-left: calc(${width}); text-indent: calc(-1 * (${width}));`,
+        },
+      }).range(line.from),
+    );
   }
 }
 

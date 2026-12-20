@@ -1063,8 +1063,31 @@ button[aria-pressed="true"] {
   color: var(--fg-soft);
 }
 
+/*
+ * 清單標記的寬度固定，文字的起點才固定，換行後才對得齊。
+ * 這些寬度和 live-preview.ts 裡的 BULLET_EM、ORDERED_EM 是同一組數字。
+ */
+.ml-bullet,
+.ml-list-bullet,
+.ml-task-box {
+  display: inline-block;
+  width: 1.5em;
+  white-space: pre;
+}
+
+.ml-list-ordered {
+  display: inline-block;
+  min-width: 2.25em;
+  white-space: pre;
+}
+
+/* 行上的懸掛縮排（負的 text-indent）會被行內區塊繼承，在這裡歸零 */
+#editor .ml-live .cm-line * {
+  text-indent: 0;
+}
+
 .ml-task {
-  margin: 0 0.4em 0 0;
+  margin: 0;
   vertical-align: middle;
   cursor: pointer;
 }

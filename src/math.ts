@@ -23,14 +23,40 @@ export function renderMath(tex: string, display: boolean): string {
   return html;
 }
 
-/** 從公式的原始碼取出 TeX 內容，去掉前後的 `$` 或 `$$`。 */
+/**
+ * 從公式的原始碼取出 TeX 內容，去掉前後的分隔符號。認得的寫法：
+ * `$…$`、`$$…$$`、`` $`…`$ ``、`\(…\)`、`\[…\]`。
+ */
 export function texOf(source: string): { tex: string; display: boolean } {
   const text = source.trim();
-  if (text.startsWith("$$")) {
-    const inner = text.slice(2, text.endsWith("$$") && text.length >= 4 ? -2 : undefined);
-    return { tex: inner.trim(), display: true };
-  }
+  const strip = (open: string, close: string) => {
+    const closed = text.endsWith(close) && text.length >= open.length + close.length;
+    return text.slice(open.length, closed ? -close.length : undefined).trim();
+  };
+  if (text.startsWith("$$")) return { tex: strip("$$", "$$"), display: true };
+  if (text.startsWith("\\[")) return { tex: strip("\\[", "\\]"), display: true };
+  if (text.startsWith("\\(")) return { tex: strip("\\(", "\\)"), display: false };
+  if (text.startsWith("$`")) return { tex: strip("$`", "`$"), display: false };
   return { tex: text.replace(/^\$|\$$/g, ""), display: false };
+}
+
+/**
+ * 把核心輸出的公式元素（帶 data-math-style 的元素）換成排版結果。
+ * `render` 決定輸出格式：畫面上用 KaTeX 的 HTML，匯出用 MathML。
+ */
+export function replaceMathElements(
+  root: ParentNode,
+  render: (tex: string, display: boolean) => string,
+) {
+  for (const el of root.querySelectorAll<HTMLElement>("[data-math-style]")) {
+    const display = el.dataset.mathStyle === "display";
+    const holder = document.createElement(display ? "div" : "span");
+    holder.className = display ? "math-display" : "math-inline";
+    holder.innerHTML = render((el.textContent ?? "").trim(), display);
+    // ```math 區塊的輸出是 <pre><code data-math-style>，要連外層的 <pre> 一起換掉
+    const target = el.parentElement?.tagName === "PRE" ? el.parentElement : el;
+    target.replaceWith(holder);
+  }
 }
 
 /**

@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct SyntaxOptions {
     pub inline_math: bool,
+    /// GitLab / GitHub 風格的公式：```` ```math ```` 區塊與 `` $`x`$ ``
+    pub math_code: bool,
     pub subscript: bool,
     pub superscript: bool,
     pub highlight: bool,
@@ -20,6 +22,7 @@ impl Default for SyntaxOptions {
     fn default() -> Self {
         Self {
             inline_math: false,
+            math_code: false,
             subscript: false,
             superscript: false,
             highlight: false,
@@ -47,6 +50,7 @@ pub(crate) fn comrak_options(syntax: &SyntaxOptions) -> Options<'static> {
     // 行內公式關閉時由 render_html 把 `$…$` 還原成一般文字。
     o.extension.math_dollars = true;
     o.extension.math_dollars_block = true;
+    o.extension.math_code = syntax.math_code;
     o.extension.subscript = syntax.subscript;
     o.extension.superscript = syntax.superscript;
     o.extension.highlight = syntax.highlight;
@@ -154,6 +158,25 @@ mod tests {
         assert!(on.contains("<sub"));
         assert!(on.contains("<sup"));
         assert!(on.contains("data-math-style=\"inline\""));
+    }
+
+    #[test]
+    fn code_style_math_follows_setting() {
+        let md = "```math\nx^2\n```\n\n行內 $`a+b`$ 結束\n";
+        let off = html(md);
+        assert!(!off.contains("data-math-style"));
+        assert!(off.contains("language-math"));
+
+        let on = render_html(
+            md,
+            &SyntaxOptions {
+                math_code: true,
+                ..Default::default()
+            },
+        );
+        assert!(on.contains("data-math-style=\"display\""));
+        assert!(on.contains("data-math-style=\"inline\""));
+        assert!(on.contains("x^2") && on.contains("a+b"));
     }
 
     #[test]
