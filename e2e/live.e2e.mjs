@@ -85,6 +85,8 @@ await page.addInitScript(({ text, coreHtml }) => {
   window.__opened = [];
   window.__images = [];
   window.__printed = 0;
+  window.__saveDialogs = [];
+  window.__pandocExports = [];
   window.__useCoreHtml = false;
   window.__drafts = [];
   window.__draftCleared = 0;
@@ -212,7 +214,14 @@ await page.addInitScript(({ text, coreHtml }) => {
           window.__printed++;
           return null;
         case "plugin:dialog|save":
-          return "/notes/匯出.html";
+          window.__saveDialogs.push(args.options);
+          return window.__saveAnswer ?? "/notes/匯出.html";
+        case "pandoc_version":
+          return window.__pandoc ?? null;
+        case "pandoc_export":
+          if (args.format === "epub") throw "Pandoc 轉換失敗：模擬的錯誤";
+          window.__pandocExports.push(args);
+          return null;
         case "plugin:opener|open_url":
           window.__opened.push(args.url);
           return null;
@@ -1358,6 +1367,80 @@ try {
   await keyRow("粗體").locator(".key-reset").click();
   assert.equal(await keyRow("粗體").locator(".key-button").innerText(), "Ctrl+B", "還原成預設值");
   await page.locator("#settings menu button").click();
+
+  // ---- Pandoc 匯出 ----
+  await runMenu("檔案", "new");
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("# 報告\n\n**重點** 與 $x^2$\n");
+  // 沒有安裝：說明怎麼裝，不會先跳存檔對話框
+  await page.evaluate(() => {
+    window.__messages.length = 0;
+    window.__saveDialogs.length = 0;
+  });
+  await runMenu("檔案", "export-docx");
+  await page.waitForFunction(() => window.__messages.length === 1);
+  assert.ok((await page.evaluate(() => window.__messages[0])).includes("pandoc.org/installing.html"));
+  assert.equal(await page.evaluate(() => window.__saveDialogs.length), 0);
+  // 有安裝：原文交給後端，連同文件路徑（找圖片用）
+  await page.evaluate(() => {
+    window.__pandoc = "pandoc 3.1.3";
+    window.__saveAnswer = "/notes/報告.docx";
+  });
+  await runMenu("檔案", "export-docx");
+  await page.waitForFunction(() => window.__pandocExports.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.__pandocExports[0]), {
+    markdown: "# 報告\n\n**重點** 與 $x^2$\n",
+    format: "docx",
+    output: "/notes/報告.docx",
+    documentPath: null,
+  });
+  assert.deepEqual(
+    await page.evaluate(() => window.__saveDialogs[0]),
+    { filters: [{ name: "Word（.docx）", extensions: ["docx"] }], defaultPath: "未命名.docx" },
+    "預設檔名跟著文件檔名、副檔名換成匯出的格式",
+  );
+  assert.equal(await page.locator("#status-message").innerText(), "已匯出 報告.docx");
+  // Pandoc 回報錯誤時顯示出來
+  await page.evaluate(() => (window.__messages.length = 0));
+  await runMenu("檔案", "export-epub");
+  await page.waitForFunction(() => window.__messages.length === 1);
+  assert.equal(await page.evaluate(() => window.__messages[0]), "Pandoc 轉換失敗：模擬的錯誤");
+  assert.equal(await page.locator(".context-menu .menu-heading").count(), 0);
+
+  // ---- 複製成 HTML ----
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const clipboard = () =>
+    page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      const out = {};
+      for (const type of item.types) out[type] = await (await item.getType(type)).text();
+      return out;
+    });
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+c");
+  await page.waitForFunction(async () => {
+    const [item] = await navigator.clipboard.read();
+    return item.types.includes("text/html") && (await (await item.getType("text/html")).text()).includes("<math") === false && (await (await item.getType("text/html")).text()).includes("<h1");
+  });
+  const copied = await clipboard();
+  assert.equal(copied["text/plain"], "# 報告\n\n**重點** 與 $x^2$\n", "純文字仍是 Markdown 原文");
+  assert.ok(!copied["text/html"].includes("data-sourcepos"), "不帶編輯器專用的屬性");
+  assert.ok(!copied["text/html"].includes("data-math-style"), "公式換回 TeX");
+  // 沒有格式的文字照舊只複製純文字
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("普通文字");
+  await page.keyboard.press("Shift+Home");
+  await page.keyboard.press("Control+c");
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()) === "普通文字");
+  assert.ok(!(await clipboard())["text/html"]?.includes("<h1"), "純文字不附上轉換後的 HTML");
+  // 選單：把 HTML 原始碼當成文字複製
+  await page.keyboard.press("Control+a");
+  await runMenu("編輯", "copyHtmlSource");
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()).startsWith("<h1"));
+  assert.equal(await page.locator("#status-message").innerText(), "已複製 HTML 原始碼");
+  await page.keyboard.press("Control+z");
+  await page.evaluate(() => (window.__saveAnswer = undefined));
 
   // ---- 階段 6：當機復原 ----
   await page.evaluate(() =>

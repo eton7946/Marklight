@@ -17,7 +17,9 @@ import {
   setSyntaxSettings,
   setViewModes,
 } from "./editor";
+import { selectedText, writeTextLater } from "./copy";
 import {
+  clipboardHtml,
   embedLocalImages,
   exportTitle,
   htmlDocument,
@@ -48,6 +50,16 @@ import { insertTable } from "./table-widget";
 import { countWords, readingMinutes } from "./word-count";
 import { stepZoom, zoomLabel } from "./zoom";
 import type { Heading, LineEnding } from "./backend";
+
+/** 可以透過 Pandoc 匯出的格式。 */
+const PANDOC_FORMATS: { format: backend.PandocFormat; label: string; extension: string }[] = [
+  { format: "docx", label: "Word（.docx）", extension: "docx" },
+  { format: "odt", label: "OpenDocument（.odt）", extension: "odt" },
+  { format: "rtf", label: "RTF", extension: "rtf" },
+  { format: "epub", label: "EPUB", extension: "epub" },
+  { format: "latex", label: "LaTeX（.tex）", extension: "tex" },
+];
+
 
 const MD_FILTER = [{ name: "Markdown", extensions: ["md", "markdown", "txt"] }];
 
@@ -97,6 +109,8 @@ function editorContext(): DocumentContext {
         message(String(err), { title: "無法開啟連結", kind: "error" }),
       ),
     openFile: (path) => void openWithConfirm(path),
+    renderForClipboard: async (markdown) =>
+      clipboardHtml((await backend.analyze(markdown, settings.syntax)).html),
     savePastedImage: async (file, name) => {
       const dir = await imageFolder();
       if (!dir) return null;
@@ -153,6 +167,13 @@ function appCommands(): AppCommand[] {
     { id: "zoomReset", label: "實際大小", defaultKey: "Mod-Shift-9", run: act(() => setZoom(1)) },
     { id: "exportHtml", label: "匯出 HTML", defaultKey: "", run: act(exportHtml) },
     { id: "exportPdf", label: "匯出 PDF", defaultKey: "", run: act(exportPdf) },
+    ...PANDOC_FORMATS.map(({ format, label }) => ({
+      id: `export-${format}`,
+      label: `匯出 ${label}`,
+      defaultKey: "",
+      run: act(() => exportWithPandoc(format)),
+    })),
+    { id: "copyHtmlSource", label: "複製成 HTML 原始碼", defaultKey: "", run: act(copyHtmlSource) },
     ...formatCommands,
   ];
 }
@@ -539,6 +560,41 @@ async function exportHtml() {
   } catch (err) {
     await message(String(err), { title: "無法匯出", kind: "error" });
   }
+}
+
+/** 用使用者安裝的 Pandoc 匯出。沒有安裝時說明怎麼裝，不讓使用者先選了存檔位置才發現不能用。 */
+async function exportWithPandoc(format: backend.PandocFormat) {
+  const { label, extension } = PANDOC_FORMATS.find((f) => f.format === format)!;
+  if ((await backend.pandocVersion()) === null) {
+    await message(
+      "這個格式要靠 Pandoc 轉換，但電腦上找不到它。\n\n" +
+        "請到 https://pandoc.org/installing.html 下載安裝，裝好後重新啟動 Marklight 再試一次。",
+      { title: "需要安裝 Pandoc", kind: "info" },
+    );
+    return;
+  }
+  const path = await save({
+    filters: [{ name: label, extensions: [extension] }],
+    defaultPath: doc.path
+      ? doc.path.replace(/\.[^.\\/]+$/, `.${extension}`)
+      : `${exportName()}.${extension}`,
+  });
+  if (!path) return;
+  setStatus(`正在匯出 ${fileName(path)}…`);
+  try {
+    await backend.pandocExport(currentText(), format, path, doc.path);
+    setStatus(`已匯出 ${fileName(path)}`);
+  } catch (err) {
+    setStatus("");
+    await message(String(err), { title: "無法匯出", kind: "error" });
+  }
+}
+
+/** 把選取的內容（沒有選取就是整份文件）轉成 HTML，以原始碼的形式放進剪貼簿。 */
+async function copyHtmlSource() {
+  const markdown = selectedText(view) || currentText();
+  const html = backend.analyze(markdown, settings.syntax).then((result) => clipboardHtml(result.html));
+  setStatus((await writeTextLater(html)) ? "已複製 HTML 原始碼" : "無法寫入剪貼簿");
 }
 
 /** 匯出 PDF：排好版後開啟系統列印對話框，在裡面選「另存為 PDF」。 */
@@ -1072,7 +1128,9 @@ const menuBar = createMenuBar(
     {
       label: "檔案",
       items: () => [
-        ...commandItems(["new", "open", "openFolder", "-", "save", "saveAs", "-", "exportHtml", "exportPdf", "-"]),
+        ...commandItems(["new", "open", "openFolder", "-", "save", "saveAs", "-", "exportHtml", "exportPdf"]),
+        { heading: true, label: "匯出為其他格式（需要 Pandoc）" },
+        ...commandItems([...PANDOC_FORMATS.map((f) => `export-${f.format}`), "-"]),
         { id: "settings", label: "偏好設定…", run: openSettings },
         ...(settings.recentFiles.length + settings.recentFolders.length > 0
           ? [{ separator: true } as MenuItem, ...recentItems()]
@@ -1086,6 +1144,7 @@ const menuBar = createMenuBar(
         builtin("redo", "重做", isMac ? "Mod-Shift-z" : "Mod-y", () => redo(view)),
         { separator: true },
         ...clipboardItems(),
+        ...commandItems(["copyHtmlSource"]),
         { separator: true },
         builtin("selectAll", "全選", "Mod-a", () => selectAll(view)),
         builtin("find", "尋找與取代", "Mod-f", () => openSearchPanel(view)),

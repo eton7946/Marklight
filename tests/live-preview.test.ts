@@ -30,6 +30,7 @@ const context = documentContext.of({
   openExternal: () => {},
   openFile: () => {},
   savePastedImage: async () => null,
+  renderForClipboard: async () => "",
 });
 
 /** 用 `|` 標出游標位置建立狀態；沒有 `|` 時游標放在文件結尾之外的新行。 */

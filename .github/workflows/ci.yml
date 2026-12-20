@@ -23,6 +23,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: node scripts/check-version.mjs
+      # 匯出功能的測試要用真正的 Pandoc；沒裝的話那幾個測試會自己略過
+      - run: sudo apt-get update && sudo apt-get install -y pandoc
       - run: cargo fmt --all -- --check
       - run: cargo clippy -p marklight-core --all-targets -- -D warnings
       - run: cargo test -p marklight-core

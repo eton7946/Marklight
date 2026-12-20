@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 
-import { embedLocalImages, highlightCodeBlocks, htmlDocument } from "../src/export";
+import { clipboardHtml, embedLocalImages, highlightCodeBlocks, htmlDocument } from "../src/export";
 
 function holder(html: string): HTMLElement {
   const el = document.createElement("div");
@@ -82,5 +82,29 @@ describe("htmlDocument", () => {
     expect(html).toContain("<title>&lt;/title&gt;&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;</title>");
     expect(html).not.toContain("<script>");
     expect(html.startsWith("<!doctype html>")).toBe(true);
+  });
+});
+
+describe("clipboardHtml", () => {
+  it("拿掉編輯器專用的屬性與標題錨點，保留格式", () => {
+    const html = clipboardHtml(
+      '<h1 id="標題" data-sourcepos="1:1-1:8">標題<a href="#標題" aria-label="x" class="anchor"></a></h1>\n' +
+        '<p data-sourcepos="3:1-3:9"><strong data-sourcepos="3:1-3:7">粗</strong> <a href="https://example.com">連結</a></p>\n',
+    );
+    expect(html).toBe('<h1>標題</h1>\n<p><strong>粗</strong> <a href="https://example.com">連結</a></p>');
+  });
+
+  it("公式換回 TeX 原文", () => {
+    const html = clipboardHtml(
+      '<p>質能 <span data-math-style="inline">x^2</span></p>' +
+        '<div data-math-style="display">\nE=mc^2\n</div>' +
+        '<pre><code class="language-math" data-math-style="display">a+b\n</code></pre>',
+    );
+    expect(html).toBe("<p>質能 $x^2$</p><p>$$E=mc^2$$</p><p>$$a+b$$</p>");
+  });
+
+  it("TeX 裡的角括號不會變成標籤", () => {
+    const html = clipboardHtml('<span data-math-style="inline">a &lt; b</span>');
+    expect(html).toBe("$a &lt; b$");
   });
 });

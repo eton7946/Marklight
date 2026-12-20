@@ -37,6 +37,8 @@ export interface DocumentContext {
    * 存不了（例如文件還沒存檔）時回傳 null。
    */
   savePastedImage: (file: File, suggestedName: string) => Promise<string | null>;
+  /** 把一段 Markdown 轉成複製到剪貼簿用的 HTML。 */
+  renderForClipboard: (markdown: string) => Promise<string>;
 }
 
 export const documentContext = Facet.define<DocumentContext, DocumentContext>({
@@ -47,6 +49,7 @@ export const documentContext = Facet.define<DocumentContext, DocumentContext>({
       openExternal: () => {},
       openFile: () => {},
       savePastedImage: async () => null,
+      renderForClipboard: async () => "",
     },
 });
 

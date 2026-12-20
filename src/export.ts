@@ -261,3 +261,35 @@ export async function embedLocalImages(
   }
   return failed;
 }
+
+/**
+ * 複製到剪貼簿用的 HTML：貼到 Word、郵件這類軟體時保留格式。
+ * 公式換回 TeX 原文（那些軟體看不懂排版後的標記），並拿掉只有編輯器用得到的屬性。
+ */
+export function clipboardHtml(coreHtml: string): string {
+  const root = document.createElement("div");
+  // 來源是 Rust 核心的輸出，已經過白名單消毒
+  root.innerHTML = coreHtml;
+  for (const el of root.querySelectorAll<HTMLElement>("[data-math-style]")) {
+    const display = el.dataset.mathStyle === "display";
+    const tex = (el.textContent ?? "").trim();
+    const target = el.parentElement?.tagName === "PRE" ? el.parentElement : el;
+    if (display) {
+      const block = document.createElement("p");
+      block.textContent = `$$${tex}$$`;
+      target.replaceWith(block);
+    } else {
+      target.replaceWith(`$${tex}$`);
+    }
+  }
+  for (const el of root.querySelectorAll("*")) {
+    for (const name of el.getAttributeNames()) {
+      if (name === "id" || name.startsWith("data-") || name.startsWith("aria-")) {
+        el.removeAttribute(name);
+      }
+    }
+  }
+  // 標題裡給錨點用的空連結，貼出去只會變成多餘的東西
+  for (const anchor of root.querySelectorAll("a.anchor")) anchor.remove();
+  return root.innerHTML.trim();
+}

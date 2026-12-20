@@ -39,6 +39,7 @@ import { tags as t } from "@lezer/highlight";
 
 import { blockPreview } from "./block-preview";
 import { emojiCompletion, languageCompletion } from "./completions";
+import { richCopy } from "./copy";
 import { imagePaste } from "./images";
 import {
   type DocumentContext,
@@ -168,6 +169,7 @@ export function createEditorState(options: EditorOptions): EditorState {
       contextCompartment.of(documentContext.of(options.context)),
       linkClick,
       imagePaste,
+      richCopy,
       htmlPaste,
       modeCompartment.of(modeExtensions[options.mode]),
       languageCompartment.of(language(options.syntax)),

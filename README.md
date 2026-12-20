@@ -16,6 +16,8 @@
 - YAML front matter
 - 貼上截圖或拖入圖片，自動存到文件旁的 `assets/` 並插入語法
 - 匯出單一檔案的 HTML（程式碼上色、圖片內嵌），或經列印對話框存成 PDF
+- 匯出 Word、OpenDocument、RTF、EPUB、LaTeX（需要另外安裝 [Pandoc](https://pandoc.org/installing.html)）
+- 複製的內容貼到 Word、郵件時保留格式
 - 選單列與右鍵選單；狀態列顯示字數、選取字數與預估閱讀時間
 - 本機與網路圖片直接顯示；按住 Ctrl 點擊連結可開啟網址或跳到標題
 - 檔案樹側欄：瀏覽、新增、改名、移到資源回收筒；最近開啟清單；文件間的連結可直接跳轉
