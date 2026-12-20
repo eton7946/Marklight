@@ -1594,6 +1594,47 @@ try {
   await page.keyboard.press("Control+z");
   await page.evaluate(() => (window.__saveAnswer = undefined));
 
+  // ---- 智慧標點、程式碼行號、目錄層級 ----
+  await runMenu("檔案", "new");
+  await runMenu("檔案", "settings");
+  await page.locator("#setting-smart-punctuation").check();
+  await page.locator("#setting-line-numbers").check();
+  await page.locator("#setting-toc-depth").selectOption("2");
+  await page.locator("#settings menu button").click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.insertText(
+    "[toc]\n\n# 一\n\n## 二\n\n### 三\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\n",
+  );
+  // 引號、破折號、刪節號在輸入時轉換；行內程式碼裡維持原樣
+  await page.keyboard.type(`"quote" it's 1--2 wait--- so... `);
+  await page.keyboard.type("`a--\"b\"`");
+  const smartText = await save();
+  assert.ok(smartText.endsWith("“quote” it’s 1–2 wait— so… `a--\"b\"`"), smartText.slice(-40));
+  assert.equal(await page.locator(".ml-toc-item").allInnerTexts().then((t) => t.join("|")), "一|二", "目錄只到第 2 層");
+  const numbered = page.locator(".cm-line[data-code-line]");
+  assert.deepEqual(
+    await numbered.evaluateAll((els) => els.map((el) => el.dataset.codeLine)),
+    ["1", "2", "3"],
+    "行號只標內容行，不含圍欄",
+  );
+  assert.equal(
+    await numbered.first().evaluate((el) => getComputedStyle(el, "::before").content),
+    '"1"',
+  );
+  await shot("22-line-numbers-toc");
+  // 關掉之後恢復原狀
+  await runMenu("檔案", "settings");
+  await page.locator("#setting-smart-punctuation").uncheck();
+  await page.locator("#setting-line-numbers").uncheck();
+  await page.locator("#setting-toc-depth").selectOption("6");
+  await page.locator("#settings menu button").click();
+  assert.equal(await page.locator(".cm-line[data-code-line]").count(), 0);
+  assert.equal(await page.locator(".ml-toc-item").count(), 3);
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(` "x"--`);
+  assert.ok((await save()).endsWith(` "x"--`), "關閉後照原樣輸入");
+
   // ---- 自訂主題 ----
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const themeOptions = () =>
@@ -1659,6 +1700,10 @@ try {
     window.__useCoreHtml = true;
     window.__saveAnswer = "/notes/sample.png";
   });
+  // 行號的設定也套用在匯出
+  await runMenu("檔案", "settings");
+  await page.locator("#setting-line-numbers").check();
+  await page.locator("#settings menu button").click();
   await runMenu("檔案", "exportImage");
   await page.waitForFunction(() => window.__binary !== null, null, { timeout: 60000 });
   const png = await page.evaluate(() => window.__binary);
@@ -1671,6 +1716,9 @@ try {
   writeFileSync(new URL("21-exported-image.png", shots), pngBuffer);
   assert.equal(await page.locator("#status-message").innerText(), "已匯出 sample.png");
   assert.equal(await page.locator("#image-root").count(), 0, "排版用的區域用完就拿掉");
+  await runMenu("檔案", "settings");
+  await page.locator("#setting-line-numbers").uncheck();
+  await page.locator("#settings menu button").click();
   await page.evaluate(() => (window.__saveAnswer = undefined));
 
   // ---- 階段 6：當機復原 ----

@@ -1,6 +1,7 @@
 // 偏好設定：存在 WebView 的 localStorage，跨次啟動保留。
 
 import type { SyntaxSettings } from "./markdown-ext";
+import { clampTocDepth } from "./editor-options";
 import { customThemeName, isBuiltinTheme } from "./themes";
 import { clampZoom } from "./zoom";
 
@@ -13,6 +14,12 @@ export interface Settings {
   customCss: string;
   focusMode: boolean;
   typewriterMode: boolean;
+  /** 輸入時把直引號、連續減號、三個句點換成彎引號、破折號、刪節號。 */
+  smartPunctuation: boolean;
+  /** 程式碼區塊顯示行號（編輯區與匯出）。 */
+  codeLineNumbers: boolean;
+  /** `[toc]` 目錄顯示到第幾層標題（1–6）。 */
+  tocDepth: number;
   /** 檔案樹上次開啟的資料夾。 */
   folder: string | null;
   /** 停止輸入幾秒後自動存檔（只對已經存過檔的文件）。 */
@@ -43,6 +50,9 @@ export const defaultSettings = (): Settings => ({
   customCss: "",
   focusMode: false,
   typewriterMode: false,
+  smartPunctuation: false,
+  codeLineNumbers: false,
+  tocDepth: 6,
   folder: null,
   autoSave: false,
   zoom: 1,
@@ -70,6 +80,9 @@ export function mergeSettings(saved: unknown): Settings {
   if (typeof s.customCss === "string") settings.customCss = s.customCss;
   if (typeof s.focusMode === "boolean") settings.focusMode = s.focusMode;
   if (typeof s.typewriterMode === "boolean") settings.typewriterMode = s.typewriterMode;
+  if (typeof s.smartPunctuation === "boolean") settings.smartPunctuation = s.smartPunctuation;
+  if (typeof s.codeLineNumbers === "boolean") settings.codeLineNumbers = s.codeLineNumbers;
+  if (typeof s.tocDepth === "number") settings.tocDepth = clampTocDepth(s.tocDepth);
   if (typeof s.folder === "string" && s.folder !== "") settings.folder = s.folder;
   if (typeof s.autoSave === "boolean") settings.autoSave = s.autoSave;
   if (typeof s.zoom === "number") settings.zoom = clampZoom(s.zoom);

@@ -1425,3 +1425,20 @@ body.tree-dragging * {
   font-size: 12px;
   padding: 1px 8px;
 }
+
+/* 程式碼區塊的行號：數字放在左邊留出來的空間，折行的部分對齊內容 */
+#editor .ml-live .cm-line.ml-codeblock[data-code-line] {
+  position: relative;
+  padding-left: calc(14px + 3em);
+}
+
+#editor .ml-live .cm-line.ml-codeblock[data-code-line]::before {
+  content: attr(data-code-line);
+  position: absolute;
+  left: 8px;
+  width: 2.2em;
+  text-align: right;
+  color: var(--fg-soft);
+  opacity: 0.7;
+  user-select: none;
+}

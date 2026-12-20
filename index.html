@@ -60,6 +60,28 @@
           </label>
         </fieldset>
         <fieldset>
+          <legend>編輯</legend>
+          <label>
+            <input type="checkbox" id="setting-smart-punctuation" />
+            智慧標點：輸入時把 <code>"</code>、<code>--</code>、<code>...</code> 換成 “”、–、…
+          </label>
+          <label>
+            <input type="checkbox" id="setting-line-numbers" />
+            程式碼區塊顯示行號（編輯區與匯出）
+          </label>
+          <label>
+            目錄 <code>[toc]</code> 顯示到
+            <select id="setting-toc-depth">
+              <option value="1">第 1 層標題</option>
+              <option value="2">第 2 層標題</option>
+              <option value="3">第 3 層標題</option>
+              <option value="4">第 4 層標題</option>
+              <option value="5">第 5 層標題</option>
+              <option value="6">全部</option>
+            </select>
+          </label>
+        </fieldset>
+        <fieldset>
           <legend>檔案</legend>
           <label>
             <input type="checkbox" id="setting-autosave" />

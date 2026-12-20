@@ -40,6 +40,8 @@ import { tags as t } from "@lezer/highlight";
 import { blockPreview } from "./block-preview";
 import { emojiCompletion, languageCompletion } from "./completions";
 import { richCopy } from "./copy";
+import { displayOptions } from "./editor-options";
+import { smartPunctuation } from "./smart-punctuation";
 import { imagePaste } from "./images";
 import {
   type DocumentContext,
@@ -116,11 +118,18 @@ const keysCompartment = new Compartment();
 export interface ViewModes {
   focus: boolean;
   typewriter: boolean;
+  /** 輸入時轉換引號、破折號與刪節號。 */
+  smartPunctuation: boolean;
+  codeLineNumbers: boolean;
+  tocDepth: number;
 }
 
 const viewExtensions = (modes: ViewModes) => [
   modes.focus ? focusMode : [],
   modes.typewriter ? typewriterMode : [],
+  // 要排在自動配對括號之前，引號才不會先被補成一對直引號
+  modes.smartPunctuation ? smartPunctuation : [],
+  displayOptions.of({ codeLineNumbers: modes.codeLineNumbers, tocDepth: modes.tocDepth }),
 ];
 
 const language = (syntax: SyntaxSettings) => [

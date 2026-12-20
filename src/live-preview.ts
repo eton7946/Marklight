@@ -18,6 +18,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { emojiFor, emojiReady, loadEmoji } from "./emoji";
 import { syntaxFacet } from "./markdown-ext";
+import { displayOptions } from "./editor-options";
 import { renderMath, texOf } from "./math";
 import { classifyLink, resolveLocalPath, slugify } from "./paths";
 import { INLINE_TAGS, inlineTagStyle, parseTag, safeDimension } from "./sanitize";
@@ -462,6 +463,7 @@ export function buildDecorations(
             // 沒在編輯的 Mermaid 圖表與 ```math 公式由 block-preview.ts 整塊換掉
             if (!active && rendersAsWidget(state, node)) return false;
             lineClass(from, to, "ml-codeblock");
+            if (state.facet(displayOptions).codeLineNumbers) numberCodeLines(state, node, out);
             const info = node.getChild("CodeInfo");
             for (const mark of node.getChildren("CodeMark")) {
               const line = state.doc.lineAt(mark.from);
@@ -922,6 +924,23 @@ export const linkClick = EditorView.domEventHandlers({
  * 輸入法組字期間不重算裝飾：在組字中的文字周圍增減裝飾會讓瀏覽器中斷組字，
  * 造成吃字或游標亂跳。組字結束後再一次補算。
  */
+/** 給程式碼區塊的內容行（不含上下的圍欄）標上行號，由樣式表顯示在左邊。 */
+function numberCodeLines(state: EditorState, node: SyntaxNode, out: Range<Decoration>[]) {
+  const marks = node.getChildren("CodeMark");
+  if (marks.length === 0) return;
+  const first = state.doc.lineAt(marks[0].from).number + 1;
+  // 還沒打結尾圍欄時，區塊一路到文件結尾，最後一行也是內容
+  const closed = marks.length > 1;
+  const last = state.doc.lineAt(node.to).number - (closed ? 1 : 0);
+  for (let n = first; n <= last; n++) {
+    out.push(
+      Decoration.line({ attributes: { "data-code-line": String(n - first + 1) } }).range(
+        state.doc.line(n).from,
+      ),
+    );
+  }
+}
+
 export const livePreview = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
@@ -947,6 +966,7 @@ export const livePreview = ViewPlugin.fromClass(
         update.state.facet(documentContext) !==
           update.startState.facet(documentContext) ||
         update.state.facet(syntaxFacet) !== update.startState.facet(syntaxFacet) ||
+        update.state.facet(displayOptions) !== update.startState.facet(displayOptions) ||
         syntaxTree(update.state) !== syntaxTree(update.startState);
 
       if (update.view.composing) {

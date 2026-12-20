@@ -15,6 +15,7 @@ import {
 import { cachedDiagram, renderDiagram } from "./diagram";
 import { type DocumentContext, documentContext } from "./live-preview";
 import { syntaxFacet } from "./markdown-ext";
+import { displayOptions } from "./editor-options";
 import { renderMath, texOf } from "./math";
 import { classifyLink, resolveLocalPath } from "./paths";
 import { sanitizeHtml } from "./sanitize";
@@ -226,7 +227,11 @@ function headingPositionByIndex(state: EditorState, index: number): number | nul
 }
 
 class TocWidget extends WidgetType {
-  constructor(readonly entries: TocEntry[]) {
+  /** `entries` 是文件裡全部的標題；比 `depth` 深的不顯示，但仍佔一個編號（點擊時靠編號找位置）。 */
+  constructor(
+    readonly entries: TocEntry[],
+    readonly depth = 6,
+  ) {
     super();
   }
 
@@ -234,6 +239,7 @@ class TocWidget extends WidgetType {
   // 若因此重建整個目錄，長文件裡每按一個鍵都要重畫上千個項目。
   eq(other: TocWidget) {
     return (
+      other.depth === this.depth &&
       other.entries.length === this.entries.length &&
       other.entries.every(
         (e, i) => e.level === this.entries[i].level && e.text === this.entries[i].text,
@@ -244,13 +250,16 @@ class TocWidget extends WidgetType {
   toDOM(view: EditorView) {
     const nav = document.createElement("nav");
     nav.className = "ml-toc";
-    if (this.entries.length === 0) {
+    const shown = this.entries.filter((e) => e.level <= this.depth);
+    if (shown.length === 0) {
       nav.classList.add("ml-toc-empty");
-      nav.textContent = "（文件還沒有標題）";
+      nav.textContent =
+        this.entries.length === 0 ? "（文件還沒有標題）" : "（沒有要顯示的標題層級）";
       return nav;
     }
-    const top = Math.min(...this.entries.map((e) => e.level));
+    const top = Math.min(...shown.map((e) => e.level));
     this.entries.forEach((entry, index) => {
+      if (entry.level > this.depth) return;
       const item = document.createElement("a");
       item.className = "ml-toc-item";
       item.style.paddingLeft = `${(entry.level - top) * 1.5}em`;
@@ -407,7 +416,10 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
   for (const toc of tocs) {
     if (selectionOnLines(state, toc.from, toc.to)) continue;
     out.push(
-      Decoration.replace({ widget: new TocWidget(headings), block: true }).range(
+      Decoration.replace({
+        widget: new TocWidget(headings, state.facet(displayOptions).tocDepth),
+        block: true,
+      }).range(
         state.doc.lineAt(toc.from).from,
         state.doc.lineAt(toc.to).to,
       ),
@@ -424,7 +436,8 @@ export const blockPreview = StateField.define<DecorationSet>({
       tr.selection ||
       syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
       tr.state.facet(documentContext) !== tr.startState.facet(documentContext) ||
-      tr.state.facet(syntaxFacet) !== tr.startState.facet(syntaxFacet)
+      tr.state.facet(syntaxFacet) !== tr.startState.facet(syntaxFacet) ||
+      tr.state.facet(displayOptions) !== tr.startState.facet(displayOptions)
     ) {
       return buildBlockDecorations(tr.state);
     }
