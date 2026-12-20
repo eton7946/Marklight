@@ -91,6 +91,8 @@ await page.addInitScript(({ text, coreHtml }) => {
   window.__saveCount = 0;
   window.__previewFlags = [];
   window.__messages = [];
+  window.__zooms = [];
+  window.__searches = [];
   window.__trashed = [];
   const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
   const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
@@ -123,6 +125,36 @@ await page.addInitScript(({ text, coreHtml }) => {
         case "list_directory":
           if (!tree[args.path]) throw "找不到資料夾";
           return tree[args.path];
+        case "plugin:webview|set_webview_zoom":
+          window.__zooms.push(args.value);
+          return null;
+        case "search_directory": {
+          window.__searches.push({ root: args.root, query: args.query, options: args.options });
+          if (args.options.regex && args.query === "(未關閉") throw "搜尋的正規表示式有誤：unclosed group";
+          if (args.query !== "段") return { files: [], total: 0, truncated: false };
+          // 對應假的 other.md 內容：「第二段」在第 5 行、「第三段」在第 10 行
+          return {
+            files: [
+              {
+                path: "/notes/other.md",
+                name: "other.md",
+                matches: [
+                  { line: 5, column: 2, length: 1, preview: "第二段", previewStart: 2, previewLength: 1 },
+                  { line: 10, column: 2, length: 1, preview: "第三段", previewStart: 2, previewLength: 1 },
+                ],
+              },
+              {
+                path: "/notes/子資料夾/深.md",
+                name: "深.md",
+                matches: [
+                  { line: 1, column: 5, length: 1, preview: "…前面很長的一段文字", previewStart: 7, previewLength: 1 },
+                ],
+              },
+            ],
+            total: 3,
+            truncated: true,
+          };
+        }
         case "create_file":
         case "create_directory": {
           const isDir = cmd === "create_directory";
@@ -1180,6 +1212,78 @@ try {
   await page.locator("#status").click();
   assert.equal(await page.locator(".context-menu").count(), 0);
 
+  // ---- 跨檔案搜尋 ----
+  await page.locator(".tree-file", { hasText: "other.md" }).click();
+  await page.waitForFunction(() =>
+    document.querySelector(".cm-content")?.innerText.includes("另一份文件"),
+  );
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+Shift+F");
+  assert.equal(await page.evaluate(() => document.activeElement.className), "search-input", "快捷鍵把焦點放進搜尋欄");
+  assert.equal(await page.locator("#sidebar").getAttribute("data-tab"), "search");
+  await page.keyboard.type("段");
+  await page.waitForSelector(".search-match");
+  assert.equal(
+    await page.locator(".search-summary").innerText(),
+    "2 個檔案，3 處符合（結果太多，只顯示前面的部分）",
+  );
+  assert.deepEqual(await page.locator(".search-file").allInnerTexts(), ["other.md\n2", "深.md\n1"]);
+  const sidebarRight = await page.locator("#sidebar").evaluate((el) => el.getBoundingClientRect().right);
+  const widest = await page
+    .locator("#search *")
+    .evaluateAll((els) => Math.max(...els.map((el) => el.getBoundingClientRect().right)));
+  assert.ok(widest <= sidebarRight + 0.5, `搜尋結果不會超出側欄（${widest} > ${sidebarRight}）`);
+  await shot("16-search");
+  assert.deepEqual(await page.locator(".search-match mark").allInnerTexts(), ["段", "段", "段"]);
+  assert.deepEqual(
+    (await page.evaluate(() => window.__searches.at(-1))),
+    { root: "/notes", query: "段", options: { caseSensitive: false, regex: false } },
+  );
+  // 點結果：跳到那一行並選取符合的文字
+  await page.locator(".search-match").nth(1).click();
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const sel = getSelection().toString();
+      return [sel, document.activeElement.closest(".cm-content") !== null];
+    }),
+    ["段", true],
+    "選取符合的文字，焦點回到編輯區",
+  );
+  await page.keyboard.type("節");
+  assert.ok((await save()).includes("第三節"), "游標確實在搜尋到的位置");
+  // 目前的文件有未儲存的修改時，點同一個檔案的結果不會重新載入
+  await page.keyboard.type("（改過）");
+  await page.locator(".search-match").first().click();
+  assert.ok((await save()).includes("第三節（改過）"), "未儲存的修改還在");
+  // 點別的檔案的結果：開啟那個檔案
+  await page.locator(".search-match").nth(2).click();
+  await page.waitForFunction(() => document.title.startsWith("深.md"));
+  // 選項與錯誤訊息
+  await page.locator(".search-toggle", { hasText: "Aa" }).click();
+  await page.waitForFunction(() => window.__searches.at(-1).options.caseSensitive === true);
+  await page.locator(".search-toggle", { hasText: ".*" }).click();
+  await page.locator(".search-input").fill("(未關閉");
+  await page.waitForSelector(".search-summary.search-error");
+  assert.ok((await page.locator(".search-summary").innerText()).includes("正規表示式有誤"));
+  await page.locator(".search-input").fill("找不到的字");
+  await page.waitForFunction(() => document.querySelector(".search-summary").textContent === "找不到符合的內容");
+  await page.locator(".search-input").fill("");
+  await page.locator("#sidebar [data-tab=files]").click();
+  await page.locator(".tree-file", { hasText: "other.md" }).click();
+  await page.waitForFunction(() => document.title.startsWith("other.md"));
+
+  // ---- 縮放 ----
+  await runMenu("檢視", "zoomIn");
+  await runMenu("檢視", "zoomIn");
+  assert.deepEqual(await page.evaluate(() => window.__zooms), [1.1, 1.2]);
+  assert.equal(await page.locator("#status-zoom").innerText(), "120%");
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+Shift+_");
+  assert.equal(await page.locator("#status-zoom").innerText(), "110%", "快捷鍵縮小");
+  await runMenu("檢視", "zoomReset");
+  assert.equal(await page.locator("#status-zoom").innerText(), "", "100% 時不顯示");
+  assert.equal((await page.evaluate(() => window.__zooms)).at(-1), 1);
+
   // ---- 階段 6：草稿、自動儲存 ----
   await clickText("第二段");
   await page.keyboard.press("End");
@@ -1188,6 +1292,8 @@ try {
     window.__draftCleared = 0;
     window.__previewFlags = [];
   window.__messages = [];
+  window.__zooms = [];
+  window.__searches = [];
   window.__trashed = [];
   const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
   const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);

@@ -1,6 +1,7 @@
 // 偏好設定：存在 WebView 的 localStorage，跨次啟動保留。
 
 import type { SyntaxSettings } from "./markdown-ext";
+import { clampZoom } from "./zoom";
 
 export const THEMES = ["system", "light", "dark", "sepia"] as const;
 export type Theme = (typeof THEMES)[number];
@@ -16,6 +17,8 @@ export interface Settings {
   folder: string | null;
   /** 停止輸入幾秒後自動存檔（只對已經存過檔的文件）。 */
   autoSave: boolean;
+  /** 畫面縮放倍率，1 是原始大小。 */
+  zoom: number;
   /** 匯出 HTML 時把本機圖片內嵌進檔案。 */
   exportEmbedImages: boolean;
   /** 最近開啟的檔案與資料夾，最新的在前。 */
@@ -42,6 +45,7 @@ export const defaultSettings = (): Settings => ({
   typewriterMode: false,
   folder: null,
   autoSave: false,
+  zoom: 1,
   exportEmbedImages: true,
   recentFiles: [],
   recentFolders: [],
@@ -66,6 +70,7 @@ export function mergeSettings(saved: unknown): Settings {
   if (typeof s.typewriterMode === "boolean") settings.typewriterMode = s.typewriterMode;
   if (typeof s.folder === "string" && s.folder !== "") settings.folder = s.folder;
   if (typeof s.autoSave === "boolean") settings.autoSave = s.autoSave;
+  if (typeof s.zoom === "number") settings.zoom = clampZoom(s.zoom);
   if (typeof s.exportEmbedImages === "boolean") settings.exportEmbedImages = s.exportEmbedImages;
   for (const key of ["recentFiles", "recentFolders"] as const) {
     if (Array.isArray(s[key])) {

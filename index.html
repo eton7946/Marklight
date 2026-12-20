@@ -13,11 +13,13 @@
         <div class="tabs" role="tablist">
           <button role="tab" data-tab="files">檔案</button>
           <button role="tab" data-tab="outline">大綱</button>
+          <button role="tab" data-tab="search">搜尋</button>
           <span class="spacer"></span>
           <button data-action="refreshFiles" title="重新讀取資料夾">重新整理</button>
         </div>
         <nav id="files" aria-label="檔案"></nav>
         <nav id="outline" aria-label="大綱"></nav>
+        <div id="search" aria-label="搜尋"></div>
       </aside>
       <section id="editor" aria-label="編輯區"></section>
       <article id="preview" class="markdown-body" aria-label="預覽"></article>
@@ -26,6 +28,7 @@
       <span id="status-message"></span>
       <span class="spacer"></span>
       <span id="status-selection"></span>
+      <span id="status-zoom"></span>
       <span id="status-mode">即時渲染</span>
       <span id="status-count"></span>
       <span id="status-eol"></span>

@@ -36,12 +36,20 @@ describe("mergeSettings", () => {
       typewriterMode: true,
       folder: "C:\\notes",
       autoSave: true,
+      zoom: 1.5,
       exportEmbedImages: false,
       recentFiles: ["C:\\notes\\a.md"],
       recentFolders: ["C:\\notes"],
       keys: { bold: "Mod-Shift-b", focus: "" },
     };
     expect(mergeSettings(saved)).toEqual(saved);
+  });
+
+  it("縮放倍率會限制在合理範圍並對齊級距", () => {
+    expect(mergeSettings({ zoom: 99 }).zoom).toBe(3);
+    expect(mergeSettings({ zoom: 0.01 }).zoom).toBe(0.5);
+    expect(mergeSettings({ zoom: 1.234 }).zoom).toBe(1.2);
+    expect(mergeSettings({ zoom: Number.NaN }).zoom).toBe(1);
   });
 
   it("型別不對或不認得的值被忽略", () => {
@@ -52,6 +60,7 @@ describe("mergeSettings", () => {
       focusMode: 1,
       folder: "",
       autoSave: "yes",
+      zoom: "150%",
       recentFiles: "a.md",
       recentFolders: [1, null, {}],
       keys: { bold: 5, italic: null },

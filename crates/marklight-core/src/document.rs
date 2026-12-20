@@ -16,6 +16,8 @@ pub enum DocumentError {
     InvalidName(String),
     #[error("已經有同名的項目：{0}")]
     AlreadyExists(String),
+    #[error("搜尋的正規表示式有誤：{0}")]
+    InvalidPattern(String),
     #[error("無法移到資源回收筒：{0}")]
     Trash(String),
 }
