@@ -79,8 +79,14 @@
               <option value="light">亮色</option>
               <option value="dark">暗色</option>
               <option value="sepia">護眼</option>
+              <optgroup id="setting-custom-themes" label="自訂主題" hidden></optgroup>
             </select>
           </label>
+          <p class="setting-note">
+            自訂主題是放在主題資料夾裡的 CSS 檔，裡面有一份範例可以照著改。
+            <button type="button" id="setting-open-themes">開啟主題資料夾</button>
+            <button type="button" id="setting-reload-themes">重新整理</button>
+          </p>
           <label class="stack">
             自訂 CSS（套在主題之後）
             <textarea

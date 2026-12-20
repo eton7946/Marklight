@@ -135,6 +135,53 @@ fn save_image(request: tauri::ipc::Request<'_>) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 把匯出的圖片寫到使用者在存檔對話框選的位置。資料走原始位元組傳輸，路徑放在標頭裡。
+#[tauri::command]
+fn write_binary(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("資料格式不正確".into());
+    };
+    let path = request
+        .headers()
+        .get("x-marklight-path")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .ok_or("缺少標頭 x-marklight-path")?;
+    marklight_core::files::write_file(path, bytes).map_err(|e| e.to_string())
+}
+
+/// 自訂主題放在應用程式資料夾底下的 themes。
+fn themes_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("themes"))
+}
+
+#[tauri::command]
+async fn list_themes(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    Ok(marklight_core::themes::list_themes(themes_dir(&app)?))
+}
+
+#[tauri::command]
+async fn read_theme(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    marklight_core::themes::read_theme(themes_dir(&app)?, &name).map_err(|e| e.to_string())
+}
+
+/// 用系統的檔案管理員開啟主題資料夾；還沒有的話先建立（並放一份範例）。
+#[tauri::command]
+async fn open_themes_dir(app: tauri::AppHandle) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = themes_dir(&app)?;
+    marklight_core::themes::ensure_dir(&dir).map_err(|e| e.to_string())?;
+    let shown = dir.to_string_lossy().into_owned();
+    app.opener()
+        .open_path(shown.clone(), None::<&str>)
+        .map_err(|e| e.to_string())?;
+    Ok(shown)
+}
+
 /// 解開 `%E5%9C%96` 這種 URL 編碼；格式不對的部分原樣保留。
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -268,6 +315,10 @@ pub fn run() {
             move_path,
             trash_path,
             save_image,
+            write_binary,
+            list_themes,
+            read_theme,
+            open_themes_dir,
             import_image,
             image_data_uri,
             print_window,

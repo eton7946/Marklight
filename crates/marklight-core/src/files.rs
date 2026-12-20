@@ -170,6 +170,11 @@ pub fn rename(path: impl AsRef<Path>, new_name: &str) -> Result<PathBuf, Documen
     Ok(target)
 }
 
+/// 把一段位元組寫成檔案（匯出圖片用），已經存在就覆蓋。寫入方式和存檔一樣不會留下寫到一半的檔案。
+pub fn write_file(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), DocumentError> {
+    crate::document::write_atomic(path.as_ref(), bytes)
+}
+
 /// 把檔案或資料夾搬進另一個資料夾，名稱不變。目的地已經有同名的項目時失敗，不會覆蓋。
 /// 已經在那個資料夾裡就什麼都不做。
 pub fn move_into(

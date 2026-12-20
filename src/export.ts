@@ -218,7 +218,12 @@ export async function stagePrint(body: HTMLElement): Promise<void> {
     el.removeAttribute("name");
   }
   root.replaceChildren(...body.childNodes);
-  await Promise.all(
+  await imagesSettled(root);
+}
+
+/** 等裡面的圖片都載入完（或失敗、或等太久）。 */
+function imagesSettled(root: HTMLElement): Promise<unknown> {
+  return Promise.all(
     [...root.querySelectorAll("img")].map((img) =>
       img.complete
         ? null
@@ -292,4 +297,74 @@ export function clipboardHtml(coreHtml: string): string {
   // 標題裡給錨點用的空連結，貼出去只會變成多餘的東西
   for (const anchor of root.querySelectorAll("a.anchor")) anchor.remove();
   return root.innerHTML.trim();
+}
+
+/** 匯出成圖片時的版面寬度（CSS 像素），和匯出 HTML 的內容寬度一致。 */
+const IMAGE_WIDTH = 884;
+/** 畫布的大小有上限，超過了瀏覽器會畫出空白。取各家 WebView 都撐得住的保守值。 */
+const MAX_SIDE = 16000;
+const MAX_AREA = 64_000_000;
+
+/**
+ * 依內容的大小決定輸出倍率：平常用 2 倍（高解析度螢幕上才清楚），
+ * 文件很長時降到 1 倍；連 1 倍都放不下就回傳 null。
+ */
+export function imageScale(width: number, height: number): number | null {
+  for (const scale of [2, 1.5, 1]) {
+    const [w, h] = [width * scale, height * scale];
+    if (w <= MAX_SIDE && h <= MAX_SIDE && w * h <= MAX_AREA) return scale;
+  }
+  return null;
+}
+
+export class ImageTooLargeError extends Error {}
+
+/**
+ * 把匯出的內容畫成一張 PNG。做法是把排好版的內容放進 SVG 再畫到畫布上，
+ * 所以圖片必須先內嵌（embedLocalImages），外部網址的圖片可能畫不出來。
+ */
+export async function renderPng(body: HTMLElement): Promise<Blob> {
+  // 嵌入的網頁與影音沒辦法畫進圖片，換成一行說明
+  for (const el of body.querySelectorAll("iframe, video, audio")) {
+    const note = document.createElement("p");
+    note.textContent = `（嵌入的內容：${el.getAttribute("src") ?? ""}）`;
+    el.replaceWith(note);
+  }
+  for (const el of body.querySelectorAll("[id], [name]")) {
+    el.removeAttribute("id");
+    el.removeAttribute("name");
+  }
+  // 放在畫面外排版；真正要畫的是裡面那一層，它自己沒有位移
+  const holder = document.createElement("div");
+  holder.style.cssText = "position:fixed;left:-100000px;top:0;pointer-events:none;";
+  const style = document.createElement("style");
+  style.textContent =
+    EXPORT_CSS.replace(/\bbody\b/g, "#image-root").replace(/:root \{[^}]*\}/, "") +
+    // 圖片不能捲動：太寬的程式碼改成折行，公式不要出現捲軸
+    "\n#image-root pre { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }" +
+    "\n#image-root .math-display { overflow: visible; }";
+  const root = document.createElement("div");
+  root.id = "image-root";
+  root.style.cssText = `width:${IMAGE_WIDTH}px;max-width:none;margin:0;box-sizing:border-box;`;
+  root.append(...body.childNodes);
+  holder.append(style, root);
+  document.body.append(holder);
+  try {
+    await imagesSettled(root);
+    const scale = imageScale(root.offsetWidth, root.offsetHeight);
+    if (scale === null) throw new ImageTooLargeError();
+    const { toBlob } = await import("html-to-image");
+    const blob = await toBlob(root, {
+      pixelRatio: scale,
+      backgroundColor: "#ffffff",
+      // 匯出的內容只用系統字型，公式是 MathML；不必把介面的網頁字型塞進去
+      skipFonts: true,
+      // 載不到的圖片留白，不要讓整張圖失敗
+      imagePlaceholder: "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==",
+    });
+    if (!blob) throw new Error("畫不出圖片");
+    return blob;
+  } finally {
+    holder.remove();
+  }
 }

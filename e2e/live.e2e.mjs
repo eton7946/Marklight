@@ -2,7 +2,7 @@
 // 執行：npm run build && npm run e2e
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { preview } from "vite";
 import { chromium } from "playwright-core";
 
@@ -96,6 +96,8 @@ await page.addInitScript(({ text, coreHtml }) => {
   window.__zooms = [];
   window.__searches = [];
   window.__trashed = [];
+  window.__themes = [];
+  window.__binary = null;
   window.__replaces = [];
   window.__moves = [];
   window.__opens = [];
@@ -238,6 +240,26 @@ await page.addInitScript(({ text, coreHtml }) => {
         case "plugin:dialog|save":
           window.__saveDialogs.push(args.options);
           return window.__saveAnswer ?? "/notes/匯出.html";
+        case "list_themes":
+          return window.__themes;
+        case "read_theme":
+          if (args.name === "夜晚") {
+            return "/* base: dark */\n:root { --bg: #101820; --accent: #ffb000; }\n";
+          }
+          if (args.name === "example") return ":root { --bg: #fbfaf7; }";
+          throw "無法讀寫檔案：找不到檔案";
+        case "open_themes_dir":
+          window.__themes = ["example", "夜晚"];
+          return "/data/themes";
+        case "write_binary": {
+          const bytes = new Uint8Array(args);
+          window.__binary = {
+            path: decodeURIComponent(options.headers["x-marklight-path"]),
+            size: bytes.length,
+            bytes: Array.from(bytes),
+          };
+          return null;
+        }
         case "pandoc_version":
           return window.__pandoc ?? null;
         case "pandoc_export":
@@ -1570,6 +1592,85 @@ try {
   await page.waitForFunction(async () => (await navigator.clipboard.readText()).startsWith("<h1"));
   assert.equal(await page.locator("#status-message").innerText(), "已複製 HTML 原始碼");
   await page.keyboard.press("Control+z");
+  await page.evaluate(() => (window.__saveAnswer = undefined));
+
+  // ---- 自訂主題 ----
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const themeOptions = () =>
+    page.locator("#setting-custom-themes option").evaluateAll((els) => els.map((el) => [el.value, el.textContent]));
+  await runMenu("檔案", "settings");
+  await page.locator("#setting-theme").selectOption("dark");
+  const darkBg = await bg();
+  assert.equal(await page.locator("#setting-custom-themes").evaluate((el) => el.hidden), true, "沒有自訂主題時不顯示分組");
+  // 開啟主題資料夾（第一次會建立並放進範例），清單跟著更新
+  await page.locator("#setting-open-themes").click();
+  await page.waitForFunction(() => document.querySelectorAll("#setting-custom-themes option").length === 2);
+  assert.deepEqual(await themeOptions(), [
+    ["custom:example", "example"],
+    ["custom:夜晚", "夜晚"],
+  ]);
+  // 套用：底色用主題指定的暗色，主題裡寫的 :root 變數蓋過內建配色
+  await page.locator("#setting-theme").selectOption("custom:夜晚");
+  await page.waitForFunction(() => document.querySelector("#theme-css").textContent.includes("#101820"));
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+  assert.equal(await bg(), "rgb(16, 24, 32)");
+  assert.notEqual(await bg(), darkBg);
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--fg").trim()),
+    "#d9dce1",
+    "主題沒改到的變數沿用暗色",
+  );
+  await shot("20-custom-theme");
+  // 重新啟動後還在，而且一開始就用快取的內容
+  await page.locator("#settings menu button").click();
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector(".cm-content"));
+  assert.equal(await bg(), "rgb(16, 24, 32)");
+  // 主題檔不見了：退回內建配色，清單裡仍看得到原因
+  await page.evaluate(() => (window.__themes = ["example"]));
+  await runMenu("檔案", "settings");
+  await page.locator("#setting-theme").selectOption("custom:example");
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+  assert.equal(await bg(), "rgb(251, 250, 247)");
+  await page.evaluate(() => {
+    const settings = JSON.parse(localStorage.getItem("marklight.settings"));
+    localStorage.setItem("marklight.settings", JSON.stringify({ ...settings, theme: "custom:不見了" }));
+  });
+  await page.locator("#settings menu button").click();
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector(".cm-content"));
+  // 快取是另一個主題的，不會拿來用；讀不到就退回跟隨系統
+  await page.waitForFunction(() => localStorage.getItem("marklight.themeCache") === null);
+  assert.equal(await page.evaluate(() => document.querySelector("#theme-css").textContent), "");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), undefined);
+  await runMenu("檔案", "settings");
+  await page.waitForFunction(() => document.querySelectorAll("#setting-custom-themes option").length === 1);
+  assert.deepEqual(await themeOptions(), [["custom:不見了", "不見了（找不到檔案）"]]);
+  assert.equal(await page.locator("#setting-theme").inputValue(), "custom:不見了");
+  await page.locator("#setting-theme").selectOption("sepia");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "sepia");
+  assert.equal(await page.evaluate(() => localStorage.getItem("marklight.themeCache")), null);
+  await page.locator("#settings menu button").click();
+
+  // ---- 匯出圖片 ----
+  await page.locator(".tree-file", { hasText: "sample.md" }).click();
+  await page.waitForFunction(() => document.title.startsWith("sample.md"));
+  await page.evaluate(() => {
+    window.__useCoreHtml = true;
+    window.__saveAnswer = "/notes/sample.png";
+  });
+  await runMenu("檔案", "exportImage");
+  await page.waitForFunction(() => window.__binary !== null, null, { timeout: 60000 });
+  const png = await page.evaluate(() => window.__binary);
+  assert.equal(png.path, "/notes/sample.png");
+  assert.deepEqual(png.bytes.slice(0, 8), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "是 PNG 檔");
+  const pngBuffer = Buffer.from(png.bytes);
+  assert.equal(pngBuffer.readUInt32BE(16), 884 * 2, "寬度是版面寬度的 2 倍");
+  assert.ok(pngBuffer.readUInt32BE(20) > 1000, "高度涵蓋整份文件");
+  assert.ok(png.size > 20000, `圖片不是空白的（${png.size} 位元組）`);
+  writeFileSync(new URL("21-exported-image.png", shots), pngBuffer);
+  assert.equal(await page.locator("#status-message").innerText(), "已匯出 sample.png");
+  assert.equal(await page.locator("#image-root").count(), 0, "排版用的區域用完就拿掉");
   await page.evaluate(() => (window.__saveAnswer = undefined));
 
   // ---- 階段 6：當機復原 ----

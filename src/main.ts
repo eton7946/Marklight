@@ -23,7 +23,9 @@ import {
   embedLocalImages,
   exportTitle,
   htmlDocument,
+  ImageTooLargeError,
   prepareExportBody,
+  renderPng,
   stagePrint,
 } from "./export";
 import { FileTree, baseName, isWithin, rebasePath } from "./file-tree";
@@ -44,7 +46,15 @@ import {
 import { type DocumentContext, linkTargetAt } from "./live-preview";
 import { renderMath, replaceMathElements } from "./math";
 import { addRecent, describeRecent, removeRecent } from "./recent";
-import { type Theme, loadSettings, saveSettings } from "./settings";
+import { loadSettings, saveSettings } from "./settings";
+import {
+  cacheTheme,
+  cachedTheme,
+  customThemeId,
+  customThemeName,
+  isBuiltinTheme,
+  themeBase,
+} from "./themes";
 import { SearchPanel } from "./search-panel";
 import { insertTable } from "./table-widget";
 import { countWords, readingMinutes } from "./word-count";
@@ -167,6 +177,7 @@ function appCommands(): AppCommand[] {
     { id: "zoomReset", label: "實際大小", defaultKey: "Mod-Shift-9", run: act(() => setZoom(1)) },
     { id: "exportHtml", label: "匯出 HTML", defaultKey: "", run: act(exportHtml) },
     { id: "exportPdf", label: "匯出 PDF", defaultKey: "", run: act(exportPdf) },
+    { id: "exportImage", label: "匯出圖片（PNG）", defaultKey: "", run: act(exportImage) },
     ...PANDOC_FORMATS.map(({ format, label }) => ({
       id: `export-${format}`,
       label: `匯出 ${label}`,
@@ -598,6 +609,40 @@ async function copyHtmlSource() {
 }
 
 /** 匯出 PDF：排好版後開啟系統列印對話框，在裡面選「另存為 PDF」。 */
+/** 匯出成一張長圖（PNG）。 */
+async function exportImage() {
+  const path = await save({
+    filters: [{ name: "PNG 圖片", extensions: ["png"] }],
+    defaultPath: doc.path ? doc.path.replace(/\.[^.\\/]+$/, ".png") : `${exportName()}.png`,
+  });
+  if (!path) return;
+  setStatus("正在產生圖片…");
+  try {
+    const { html } = await backend.analyze(currentText(), settings.syntax);
+    const body = await prepareExportBody(html);
+    // 圖片一律內嵌：畫進圖片的內容不能再去讀別的檔案
+    const missing = await embedLocalImages(
+      body,
+      (src) => resolveLocalPath(src, doc.path),
+      backend.imageDataUri,
+    );
+    const blob = await renderPng(body);
+    await backend.writeBinary(path, new Uint8Array(await blob.arrayBuffer()));
+    setStatus(
+      missing.length > 0
+        ? `已匯出 ${fileName(path)}，有 ${missing.length} 張圖片沒有畫進去（找不到或太大）`
+        : `已匯出 ${fileName(path)}`,
+    );
+  } catch (err) {
+    setStatus("");
+    const reason =
+      err instanceof ImageTooLargeError
+        ? "文件太長，沒辦法畫成一張圖片。可以改用「匯出 PDF」。"
+        : `沒辦法產生圖片：${err instanceof Error ? err.message : String(err)}`;
+    await message(reason, { title: "無法匯出", kind: "error" });
+  }
+}
+
 async function exportPdf() {
   const { html } = await backend.analyze(currentText(), settings.syntax);
   const body = await prepareExportBody(html, {
@@ -916,16 +961,89 @@ const syntaxBoxes = settingsDialog.querySelectorAll<HTMLInputElement>(
 
 const themeSelect = $<HTMLSelectElement>("setting-theme");
 const cssInput = $<HTMLTextAreaElement>("setting-css");
+const customThemes = $("setting-custom-themes");
+// 順序：內建樣式 → 自訂主題 → 使用者的自訂 CSS，後面的蓋過前面的
+const themeStyle = document.createElement("style");
+themeStyle.id = "theme-css";
 const userStyle = document.createElement("style");
 userStyle.id = "user-css";
-document.head.append(userStyle);
+document.head.append(themeStyle, userStyle);
+
+/** 目前套用的自訂主題內容；用內建主題、或自訂主題讀不到時是 null。 */
+let customThemeCss: string | null = null;
 
 function applyAppearance() {
   const root = document.documentElement;
-  if (settings.theme === "system") delete root.dataset.theme;
-  else root.dataset.theme = settings.theme;
+  const custom = customThemeName(settings.theme);
+  const base = custom !== null && customThemeCss !== null ? themeBase(customThemeCss) : null;
+  // 自訂主題讀不到時退回跟隨系統
+  const builtin = base ?? (isBuiltinTheme(settings.theme) ? settings.theme : "system");
+  if (builtin === "system") delete root.dataset.theme;
+  else root.dataset.theme = builtin;
+  themeStyle.textContent = base === null ? "" : customThemeCss!;
   userStyle.textContent = settings.customCss;
 }
+
+/** 依設定載入自訂主題並套用。讀不到時顯示原因、外觀退回內建配色。 */
+async function loadTheme() {
+  const name = customThemeName(settings.theme);
+  if (name === null) {
+    customThemeCss = null;
+    cacheTheme(null);
+  } else {
+    // 先用上次的內容，畫面不會先閃一下內建配色
+    customThemeCss = cachedTheme(name);
+    applyAppearance();
+    let css: string | null = null;
+    let failure: unknown;
+    try {
+      css = await backend.readTheme(name);
+    } catch (err) {
+      failure = err;
+    }
+    // 等待的期間使用者又換了主題：這次的結果不要了
+    if (customThemeName(settings.theme) !== name) return;
+    customThemeCss = css;
+    cacheTheme(css === null ? null : name, css ?? "");
+    if (css === null) setStatus(`無法載入主題「${name}」：${failure}`);
+  }
+  applyAppearance();
+  // 圖表的配色跟著主題，請編輯器重畫
+  view.dispatch({ selection: view.state.selection });
+}
+
+/** 重新列出主題資料夾裡的主題，放進下拉選單。 */
+async function refreshThemeList() {
+  let names: string[] = [];
+  try {
+    names = await backend.listThemes();
+  } catch {
+    // 列不出來就當作沒有自訂主題
+  }
+  const current = customThemeName(settings.theme);
+  const options = names.map((name) => new Option(name, customThemeId(name)));
+  // 設定裡選的主題檔不見了：仍然列出來，使用者才看得出原因
+  if (current !== null && !names.includes(current)) {
+    options.push(new Option(`${current}（找不到檔案）`, customThemeId(current)));
+  }
+  customThemes.replaceChildren(...options);
+  customThemes.hidden = options.length === 0;
+  themeSelect.value = settings.theme;
+}
+
+$("setting-open-themes").addEventListener("click", async () => {
+  try {
+    await backend.openThemesDir();
+    await refreshThemeList();
+  } catch (err) {
+    await message(String(err), { title: "無法開啟主題資料夾", kind: "error" });
+  }
+});
+$("setting-reload-themes").addEventListener("click", async () => {
+  await refreshThemeList();
+  // 目前用的主題檔可能剛被改過
+  await loadTheme();
+});
 
 const autoSaveBox = $<HTMLInputElement>("setting-autosave");
 const embedBox = $<HTMLInputElement>("setting-embed-images");
@@ -1048,6 +1166,7 @@ function openSettings() {
     box.checked = settings.syntax[box.dataset.syntax as keyof typeof settings.syntax];
   }
   themeSelect.value = settings.theme;
+  void refreshThemeList();
   cssInput.value = settings.customCss;
   autoSaveBox.checked = settings.autoSave;
   embedBox.checked = settings.exportEmbedImages;
@@ -1059,10 +1178,8 @@ function openSettings() {
 settingsDialog.addEventListener("change", (event) => {
   const target = event.target as HTMLElement;
   if (target === themeSelect) {
-    settings.theme = themeSelect.value as Theme;
-    applyAppearance();
-    // 圖表的配色跟著主題，請編輯器重畫
-    view.dispatch({ selection: view.state.selection });
+    settings.theme = themeSelect.value;
+    void loadTheme();
   } else if (target === cssInput) {
     settings.customCss = cssInput.value;
     applyAppearance();
@@ -1179,7 +1296,7 @@ const menuBar = createMenuBar(
     {
       label: "檔案",
       items: () => [
-        ...commandItems(["new", "open", "openFolder", "-", "save", "saveAs", "-", "exportHtml", "exportPdf"]),
+        ...commandItems(["new", "open", "openFolder", "-", "save", "saveAs", "-", "exportHtml", "exportPdf", "exportImage"]),
         { heading: true, label: "匯出為其他格式（需要 Pandoc）" },
         ...commandItems([...PANDOC_FORMATS.map((f) => `export-${f.format}`), "-"]),
         { id: "settings", label: "偏好設定…", run: openSettings },
@@ -1311,7 +1428,7 @@ void appWindow.onCloseRequested(async (event) => {
   await dropDraft();
 });
 
-applyAppearance();
+void loadTheme();
 if (settings.zoom !== 1) setZoom(settings.zoom);
 showTab("outline");
 updateTitle();

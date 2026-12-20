@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 
-import { clipboardHtml, embedLocalImages, highlightCodeBlocks, htmlDocument } from "../src/export";
+import {
+  clipboardHtml,
+  embedLocalImages,
+  highlightCodeBlocks,
+  htmlDocument,
+  imageScale,
+} from "../src/export";
 
 function holder(html: string): HTMLElement {
   const el = document.createElement("div");
@@ -106,5 +112,22 @@ describe("clipboardHtml", () => {
   it("TeX 裡的角括號不會變成標籤", () => {
     const html = clipboardHtml('<span data-math-style="inline">a &lt; b</span>');
     expect(html).toBe("$a &lt; b$");
+  });
+});
+
+describe("imageScale", () => {
+  it("平常用 2 倍，文件很長時降低，放不下就放棄", () => {
+    expect(imageScale(884, 3000)).toBe(2);
+    expect(imageScale(884, 8000)).toBe(2);
+    expect(imageScale(884, 9000)).toBe(1.5);
+    expect(imageScale(884, 12000)).toBe(1);
+    expect(imageScale(884, 16000)).toBe(1);
+    expect(imageScale(884, 16001)).toBeNull();
+  });
+
+  it("面積也有上限", () => {
+    expect(imageScale(5000, 5000)).toBe(1.5);
+    expect(imageScale(8000, 8000)).toBe(1);
+    expect(imageScale(9000, 9000)).toBeNull();
   });
 });

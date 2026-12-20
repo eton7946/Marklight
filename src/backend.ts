@@ -63,6 +63,18 @@ export const saveImage = (dir: string, name: string, bytes: Uint8Array) =>
     },
   });
 
+/** 把匯出的檔案（圖片）寫到指定的路徑，已經存在就覆蓋。 */
+export const writeBinary = (path: string, bytes: Uint8Array) =>
+  invoke<void>("write_binary", bytes, {
+    headers: { "x-marklight-path": encodeURIComponent(path) },
+  });
+
+/** 主題資料夾裡自訂主題的名稱。 */
+export const listThemes = () => invoke<string[]>("list_themes");
+export const readTheme = (name: string) => invoke<string>("read_theme", { name });
+/** 用檔案管理員開啟主題資料夾（沒有就建立），回傳它的路徑。 */
+export const openThemesDir = () => invoke<string>("open_themes_dir");
+
 /** 把別處的圖片複製到 `dir`，回傳複本的絕對路徑。 */
 export const importImage = (source: string, dir: string) =>
   invoke<string>("import_image", { source, dir });

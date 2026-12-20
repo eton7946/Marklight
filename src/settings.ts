@@ -1,14 +1,14 @@
 // 偏好設定：存在 WebView 的 localStorage，跨次啟動保留。
 
 import type { SyntaxSettings } from "./markdown-ext";
+import { customThemeName, isBuiltinTheme } from "./themes";
 import { clampZoom } from "./zoom";
 
-export const THEMES = ["system", "light", "dark", "sepia"] as const;
-export type Theme = (typeof THEMES)[number];
 
 export interface Settings {
   syntax: SyntaxSettings;
-  theme: Theme;
+  /** 內建主題的代號，或「custom:檔名」代表主題資料夾裡的自訂主題。 */
+  theme: string;
   /** 使用者自訂的 CSS，套在內建主題之後。 */
   customCss: string;
   focusMode: boolean;
@@ -64,7 +64,9 @@ export function mergeSettings(saved: unknown): Settings {
       if (typeof syntax[key] === "boolean") settings.syntax[key] = syntax[key];
     }
   }
-  if (THEMES.includes(s.theme as Theme)) settings.theme = s.theme as Theme;
+  if (typeof s.theme === "string" && (isBuiltinTheme(s.theme) || customThemeName(s.theme))) {
+    settings.theme = s.theme;
+  }
   if (typeof s.customCss === "string") settings.customCss = s.customCss;
   if (typeof s.focusMode === "boolean") settings.focusMode = s.focusMode;
   if (typeof s.typewriterMode === "boolean") settings.typewriterMode = s.typewriterMode;
