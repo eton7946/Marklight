@@ -764,7 +764,8 @@ async function replaceInFolder(
   const root = fileTree.rootPath;
   if (root === null) return;
   // 取代讀的是磁碟上的內容；開著的文件有沒存的修改時，兩邊會對不上
-  if (doc.path !== null && isWithin(doc.path, root) && isDirty()) {
+  // （不管它在不在這個資料夾裡都擋：判斷錯了的代價是改掉使用者沒存的內容）
+  if (doc.path !== null && isDirty()) {
     await message("目前的文件有尚未儲存的修改。請先儲存，再進行取代。", {
       title: "全部取代",
       kind: "info",

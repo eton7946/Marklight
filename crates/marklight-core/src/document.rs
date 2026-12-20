@@ -116,7 +116,13 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DocumentErro
     };
 
     let result = (|| {
-        let mut f = fs::File::create(&tmp)?;
+        // 上次留下的暫存檔先清掉，再以「一定要新建」的方式開啟：
+        // 這個位置如果被放了符號連結，不會順著連結去改寫別的檔案
+        let _ = fs::remove_file(&tmp);
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         if let Ok(meta) = fs::metadata(path) {
@@ -197,5 +203,28 @@ mod tests {
         .save(&path)
         .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_does_not_write_through_a_planted_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim.txt");
+        fs::write(&victim, "別動我").unwrap();
+        let path = dir.path().join("a.md");
+        fs::write(&path, "舊").unwrap();
+        std::os::unix::fs::symlink(&victim, dir.path().join(".a.md.marklight-tmp")).unwrap();
+
+        let doc = Document {
+            text: "新".into(),
+            ..Default::default()
+        };
+        doc.save(&path).unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "別動我");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "新");
+        assert!(!fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 }
