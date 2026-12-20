@@ -290,8 +290,23 @@ button[aria-pressed="true"] {
 #search {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto 1fr;
+  grid-template-rows: auto auto auto 1fr;
   min-height: 0;
+}
+
+.search-replace {
+  padding-top: 0;
+}
+
+.search-replace-all {
+  padding: 2px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.search-replace-all:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .search-bar {
@@ -399,6 +414,41 @@ button[aria-pressed="true"] {
 .outline-item.level-4 { padding-left: 46px; }
 .outline-item.level-5 { padding-left: 58px; }
 .outline-item.level-6 { padding-left: 70px; }
+
+.tree-dir.drop-target,
+#files.drop-root {
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+  border-radius: 4px;
+}
+
+.tree-drag-ghost {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  max-width: 220px;
+  padding: 2px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 20%);
+}
+
+.tree-drag-ghost.no-drop {
+  border-color: var(--border);
+  opacity: 0.6;
+}
+
+body.tree-dragging,
+body.tree-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
 
 .tree-root {
   display: flex;

@@ -14,6 +14,8 @@ pub enum DocumentError {
     NotUtf8,
     #[error("名稱不能使用：{0}")]
     InvalidName(String),
+    #[error("不能把資料夾搬進它自己裡面")]
+    MoveIntoSelf,
     #[error("已經有同名的項目：{0}")]
     AlreadyExists(String),
     #[error("搜尋的正規表示式有誤：{0}")]
@@ -96,33 +98,37 @@ impl Document {
 
     /// 先寫到同資料夾的暫存檔再改名，寫到一半當機也不會弄壞原檔。
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), DocumentError> {
-        let path = path.as_ref();
-        let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let tmp_name = format!(".{file_name}.marklight-tmp");
-        let tmp = match dir {
-            Some(d) => d.join(&tmp_name),
-            None => tmp_name.into(),
-        };
-
-        let result = (|| {
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(&self.to_bytes())?;
-            f.sync_all()?;
-            if let Ok(meta) = fs::metadata(path) {
-                let _ = fs::set_permissions(&tmp, meta.permissions());
-            }
-            fs::rename(&tmp, path)
-        })();
-
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        Ok(result?)
+        write_atomic(path.as_ref(), &self.to_bytes())
     }
+}
+
+/// 把內容寫進 `path`：先寫到同資料夾的暫存檔再改名，寫到一半當機也不會弄壞原檔。
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DocumentError> {
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp_name = format!(".{file_name}.marklight-tmp");
+    let tmp = match dir {
+        Some(d) => d.join(&tmp_name),
+        None => tmp_name.into(),
+    };
+
+    let result = (|| {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        if let Ok(meta) = fs::metadata(path) {
+            let _ = fs::set_permissions(&tmp, meta.permissions());
+        }
+        fs::rename(&tmp, path)
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(result?)
 }
 
 #[cfg(test)]

@@ -170,6 +170,38 @@ pub fn rename(path: impl AsRef<Path>, new_name: &str) -> Result<PathBuf, Documen
     Ok(target)
 }
 
+/// 把檔案或資料夾搬進另一個資料夾，名稱不變。目的地已經有同名的項目時失敗，不會覆蓋。
+/// 已經在那個資料夾裡就什麼都不做。
+pub fn move_into(
+    path: impl AsRef<Path>,
+    target_dir: impl AsRef<Path>,
+) -> Result<PathBuf, DocumentError> {
+    let (path, target_dir) = (path.as_ref(), target_dir.as_ref());
+    let name = path
+        .file_name()
+        .ok_or_else(|| DocumentError::InvalidName(path.to_string_lossy().into_owned()))?;
+    if path.parent() == Some(target_dir) {
+        return Ok(path.to_path_buf());
+    }
+    // 用實際路徑比較，繞過符號連結與 `..` 也騙不過
+    let source = fs::canonicalize(path)?;
+    let destination = fs::canonicalize(target_dir)?;
+    if destination.starts_with(&source) {
+        return Err(DocumentError::MoveIntoSelf);
+    }
+    if source.parent() == Some(destination.as_path()) {
+        return Ok(path.to_path_buf());
+    }
+    let target = target_dir.join(name);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err(DocumentError::AlreadyExists(
+            name.to_string_lossy().into_owned(),
+        ));
+    }
+    fs::rename(path, &target)?;
+    Ok(target)
+}
+
 /// 把檔案或資料夾移到系統的資源回收筒（可以從那裡救回來），不是直接刪除。
 pub fn move_to_trash(path: impl AsRef<Path>) -> Result<(), DocumentError> {
     trash::delete(path.as_ref()).map_err(|e| DocumentError::Trash(e.to_string()))
@@ -326,5 +358,70 @@ mod tests {
     fn rename_missing_source_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         assert!(rename(dir.path().join("nope.md"), "x.md").is_err());
+    }
+
+    #[test]
+    fn moves_files_and_folders_into_another_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("a/inner")).unwrap();
+        fs::create_dir(root.join("b")).unwrap();
+        fs::write(root.join("note.md"), "內容").unwrap();
+        fs::write(root.join("a/inner/deep.md"), "深").unwrap();
+
+        let moved = move_into(root.join("note.md"), root.join("b")).unwrap();
+        assert_eq!(moved, root.join("b/note.md"));
+        assert_eq!(fs::read_to_string(&moved).unwrap(), "內容");
+        assert!(!root.join("note.md").exists());
+
+        // 資料夾連同內容一起搬
+        let moved = move_into(root.join("a"), root.join("b")).unwrap();
+        assert_eq!(moved, root.join("b/a"));
+        assert!(root.join("b/a/inner/deep.md").exists());
+
+        // 搬回上層
+        let moved = move_into(root.join("b/note.md"), root).unwrap();
+        assert_eq!(moved, root.join("note.md"));
+    }
+
+    #[test]
+    fn move_refuses_conflicts_and_cycles() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("a/inner")).unwrap();
+        fs::create_dir(root.join("b")).unwrap();
+        fs::write(root.join("note.md"), "外面").unwrap();
+        fs::write(root.join("b/note.md"), "裡面").unwrap();
+
+        // 同名：不覆蓋
+        assert!(matches!(
+            move_into(root.join("note.md"), root.join("b")),
+            Err(DocumentError::AlreadyExists(name)) if name == "note.md"
+        ));
+        assert_eq!(fs::read_to_string(root.join("b/note.md")).unwrap(), "裡面");
+        assert_eq!(fs::read_to_string(root.join("note.md")).unwrap(), "外面");
+
+        // 搬進自己或自己底下
+        for target in ["a", "a/inner", "a/inner/../inner"] {
+            assert!(matches!(
+                move_into(root.join("a"), root.join(target)),
+                Err(DocumentError::MoveIntoSelf)
+            ));
+        }
+        assert!(root.join("a/inner").is_dir());
+
+        // 已經在那個資料夾：不動
+        assert_eq!(
+            move_into(root.join("note.md"), root).unwrap(),
+            root.join("note.md")
+        );
+        assert_eq!(
+            move_into(root.join("a/inner"), root.join("b/../a")).unwrap(),
+            root.join("a/inner")
+        );
+
+        // 目的地不存在
+        assert!(move_into(root.join("note.md"), root.join("nope")).is_err());
+        assert!(root.join("note.md").exists());
     }
 }

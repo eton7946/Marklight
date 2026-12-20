@@ -9,12 +9,17 @@ export interface SearchPanelOptions {
   search: (root: string, query: string, options: SearchOptions) => Promise<SearchResults>;
   /** 使用者點了某一筆結果。 */
   onOpen: (path: string, match: SearchMatch) => void;
+  /** 使用者按了「全部取代」；確認、執行與回報都由外面負責，結束後這裡會重新搜尋。 */
+  onReplaceAll: (query: string, replacement: string, options: SearchOptions) => Promise<void>;
 }
 
 const DEBOUNCE_MS = 250;
 
 export class SearchPanel {
   private readonly input: HTMLInputElement;
+  private readonly replacement: HTMLInputElement;
+  private readonly replaceButton: HTMLButtonElement;
+  private replacing = false;
   private readonly summary: HTMLElement;
   private readonly results: HTMLElement;
   private readonly toggles: Record<"caseSensitive" | "regex", HTMLButtonElement>;
@@ -58,9 +63,30 @@ export class SearchPanel {
     this.summary.className = "search-summary";
     this.results = document.createElement("div");
     this.results.className = "search-results";
-    container.replaceChildren(bar, this.summary, this.results);
+
+    const replaceBar = document.createElement("div");
+    replaceBar.className = "search-bar search-replace";
+    this.replacement = document.createElement("input");
+    this.replacement.type = "text";
+    this.replacement.className = "search-input search-replacement";
+    this.replacement.placeholder = "取代為";
+    this.replacement.spellcheck = false;
+    this.replacement.setAttribute("aria-label", "取代為");
+    this.replaceButton = document.createElement("button");
+    this.replaceButton.type = "button";
+    this.replaceButton.className = "search-replace-all";
+    this.replaceButton.textContent = "全部取代";
+    this.replaceButton.title = "把資料夾裡所有符合的地方換掉（會先確認）";
+    this.replaceButton.addEventListener("click", () => void this.replaceAll());
+    this.replacement.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) void this.replaceAll();
+    });
+    replaceBar.append(this.replacement, this.replaceButton);
+    container.replaceChildren(bar, replaceBar, this.summary, this.results);
+    this.updateReplaceButton();
 
     this.input.addEventListener("input", () => {
+      this.updateReplaceButton();
       window.clearTimeout(this.timer);
       this.timer = window.setTimeout(() => void this.run(), DEBOUNCE_MS);
     });
@@ -97,6 +123,32 @@ export class SearchPanel {
     if (this.input.value !== "") void this.run();
   }
 
+  private searchOptions(): SearchOptions {
+    return {
+      caseSensitive: this.toggles.caseSensitive.getAttribute("aria-pressed") === "true",
+      regex: this.toggles.regex.getAttribute("aria-pressed") === "true",
+    };
+  }
+
+  private updateReplaceButton() {
+    this.replaceButton.disabled = this.replacing || this.input.value === "";
+  }
+
+  private async replaceAll() {
+    if (this.replaceButton.disabled || this.options.getRoot() === null) return;
+    // 還在等的搜尋不必跑了：取代完會重找一次
+    window.clearTimeout(this.timer);
+    this.replacing = true;
+    this.updateReplaceButton();
+    try {
+      await this.options.onReplaceAll(this.input.value, this.replacement.value, this.searchOptions());
+    } finally {
+      this.replacing = false;
+      this.updateReplaceButton();
+    }
+    await this.run();
+  }
+
   private showNote(text: string) {
     this.summary.textContent = text;
     this.summary.classList.remove("search-error");
@@ -118,10 +170,7 @@ export class SearchPanel {
     }
     let found: SearchResults;
     try {
-      found = await this.options.search(root, query, {
-        caseSensitive: this.toggles.caseSensitive.getAttribute("aria-pressed") === "true",
-        regex: this.toggles.regex.getAttribute("aria-pressed") === "true",
-      });
+      found = await this.options.search(root, query, this.searchOptions());
     } catch (err) {
       if (sequence !== this.sequence) return;
       this.results.replaceChildren();

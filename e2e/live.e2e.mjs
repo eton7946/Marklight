@@ -96,6 +96,9 @@ await page.addInitScript(({ text, coreHtml }) => {
   window.__zooms = [];
   window.__searches = [];
   window.__trashed = [];
+  window.__replaces = [];
+  window.__moves = [];
+  window.__opens = [];
   const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
   const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
   const sortEntries = (list) =>
@@ -114,6 +117,7 @@ await page.addInitScript(({ text, coreHtml }) => {
         case "startup_file":
           return "/tmp/sample.md";
         case "open_document":
+          window.__opens.push(args.path);
           return {
             path: args.path,
             text: args.path.endsWith("sample.md")
@@ -156,6 +160,24 @@ await page.addInitScript(({ text, coreHtml }) => {
             total: 3,
             truncated: true,
           };
+        }
+        case "replace_directory": {
+          window.__replaces.push(args);
+          return args.query === "段"
+            ? { files: ["/notes/other.md", "/notes/子資料夾/深.md"], replacements: 3, failed: [] }
+            : { files: [], replacements: 0, failed: [] };
+        }
+        case "move_path": {
+          const from = parentOf(args.path);
+          const name = nameOf(args.path);
+          if (exists(args.dir, name)) throw `已經有同名的項目：${name}`;
+          const entry = tree[from].find((item) => item.path === args.path);
+          tree[from] = tree[from].filter((item) => item !== entry);
+          entry.path = `${args.dir}/${name}`;
+          tree[args.dir].push(entry);
+          sortEntries(tree[args.dir]);
+          window.__moves.push([args.path, args.dir]);
+          return entry.path;
         }
         case "create_file":
         case "create_directory": {
@@ -1271,15 +1293,123 @@ try {
   await page.locator(".search-toggle", { hasText: "Aa" }).click();
   await page.waitForFunction(() => window.__searches.at(-1).options.caseSensitive === true);
   await page.locator(".search-toggle", { hasText: ".*" }).click();
-  await page.locator(".search-input").fill("(未關閉");
+  await page.locator(".search-input").first().fill("(未關閉");
   await page.waitForSelector(".search-summary.search-error");
   assert.ok((await page.locator(".search-summary").innerText()).includes("正規表示式有誤"));
-  await page.locator(".search-input").fill("找不到的字");
+  await page.locator(".search-input").first().fill("找不到的字");
   await page.waitForFunction(() => document.querySelector(".search-summary").textContent === "找不到符合的內容");
-  await page.locator(".search-input").fill("");
+  // ---- 跨檔案取代 ----
+  const replaceAll = page.locator(".search-replace-all");
+  await page.locator(".search-input").first().fill("");
+  assert.equal(await replaceAll.isDisabled(), true, "沒有搜尋字串時不能取代");
+  await page.locator(".search-toggle", { hasText: "Aa" }).click();
+  await page.locator(".search-toggle", { hasText: ".*" }).click();
+  await page.locator(".search-input").first().fill("段");
+  await page.locator(".search-replacement").fill("節");
+  await page.waitForSelector(".search-match");
+  await shot("18-replace");
+  // 開著的文件有沒存的修改：先擋下來，什麼都不改
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("x");
+  await page.evaluate(() => (window.__messages.length = 0));
+  await replaceAll.click();
+  await page.waitForFunction(() => window.__messages.length === 1);
+  assert.ok((await page.evaluate(() => window.__messages[0])).includes("請先儲存"));
+  assert.equal(await page.evaluate(() => window.__replaces.length), 0);
+  // 存檔後再按：先試算、問過，才真的取代，然後把開著的文件重新讀進來
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Control+s");
+  await page.waitForFunction(() => !document.title.startsWith("●"));
+  await page.evaluate(() => {
+    window.__messages.length = 0;
+    window.__opens.length = 0;
+  });
+  await replaceAll.click();
+  await page.waitForFunction(() => window.__replaces.length === 2);
+  assert.deepEqual(
+    await page.evaluate(() => window.__replaces.map((r) => [r.root, r.query, r.replacement, r.dryRun])),
+    [
+      ["/notes", "段", "節", true],
+      ["/notes", "段", "節", false],
+    ],
+  );
+  const confirmText = await page.evaluate(() => window.__messages[0]);
+  assert.ok(confirmText.includes("2 個檔案裡的 3 處「段」換成「節」"), confirmText);
+  assert.ok(confirmText.includes("無法復原"));
+  await page.waitForFunction(
+    () => document.querySelector("#status-message").textContent === "已取代 2 個檔案裡的 3 處",
+  );
+  assert.deepEqual(await page.evaluate(() => window.__opens), ["/notes/子資料夾/深.md"], "開著的文件重新載入");
+  // 沒有東西可以取代：不問、不寫
+  await page.locator(".search-input").first().fill("找不到的字");
+  await replaceAll.click();
+  await page.waitForFunction(() => window.__replaces.length === 3);
+  await page.waitForFunction(
+    () => document.querySelector("#status-message").textContent === "找不到可以取代的內容",
+  );
+  assert.equal(await page.evaluate(() => window.__replaces.at(-1).dryRun), true);
+
+  await page.locator(".search-input").first().fill("");
+  await page.locator(".search-replacement").fill("");
   await page.locator("#sidebar [data-tab=files]").click();
   await page.locator(".tree-file", { hasText: "other.md" }).click();
   await page.waitForFunction(() => document.title.startsWith("other.md"));
+
+  // ---- 檔案樹拖曳搬移 ----
+  const centerOf = async (locator) => {
+    const box = await locator.boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const dragTree = async (from, to) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(from[0] + 3, from[1] + 12, { steps: 3 });
+    await page.mouse.move(...to, { steps: 5 });
+  };
+  const folderRow = page.locator(".tree-dir", { hasText: /^子資料夾$/ });
+  await dragTree(await centerOf(page.locator(".tree-file", { hasText: "other.md" })), await centerOf(folderRow));
+  assert.equal(await page.locator(".tree-drag-ghost").innerText(), "other.md");
+  assert.ok(await folderRow.evaluate((el) => el.classList.contains("drop-target")), "標出可以放的資料夾");
+  await shot("19-tree-drag");
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__moves.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.__moves[0]), ["/notes/other.md", "/notes/子資料夾"]);
+  await page.waitForFunction(
+    () => document.querySelector(".tree-file.active")?.dataset.path === "/notes/子資料夾/other.md",
+  );
+  assert.equal(await page.locator(".tree-drag-ghost").count(), 0);
+  assert.ok((await page.title()).startsWith("other.md"), "開著的文件還在，沒有因為放開滑鼠而重新開啟");
+  // 開著的文件跟著換路徑：存檔會存到新的位置
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("y");
+  await page.keyboard.press("Control+s");
+  await page.waitForFunction(() => window.__savedPath === "/notes/子資料夾/other.md");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Control+s");
+  // 拖到樹下方的空白處：搬回根資料夾
+  const filesBox = await page.locator("#files").boundingBox();
+  await dragTree(
+    await centerOf(page.locator(".tree-file", { hasText: "other.md" })),
+    [filesBox.x + filesBox.width / 2, filesBox.y + filesBox.height - 10],
+  );
+  assert.ok(await page.locator("#files").evaluate((el) => el.classList.contains("drop-root")));
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__moves.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.__moves[1]), ["/notes/子資料夾/other.md", "/notes"]);
+  await page.waitForFunction(
+    () => document.querySelector(".tree-file.active")?.dataset.path === "/notes/other.md",
+  );
+  // 拖到不能放的地方（原本的資料夾）放開：不搬
+  await dragTree(
+    await centerOf(page.locator(".tree-file", { hasText: "other.md" })),
+    await centerOf(page.locator(".tree-file", { hasText: "sample.md" })),
+  );
+  assert.ok(await page.locator(".tree-drag-ghost").evaluate((el) => el.classList.contains("no-drop")));
+  await page.mouse.up();
+  assert.equal(await page.evaluate(() => window.__moves.length), 2);
+  assert.ok((await page.title()).startsWith("other.md"), "放開在別的檔案上不會把它打開");
 
   // ---- 縮放 ----
   await runMenu("檢視", "zoomIn");
