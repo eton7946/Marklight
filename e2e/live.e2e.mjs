@@ -198,6 +198,13 @@ await page.addInitScript(({ text, coreHtml }) => {
   };
 }, { text: sample, coreHtml });
 
+/** 打開選單列上的某個選單，回傳裡面指定代號的項目。 */
+const menuItem = async (menu, id) => {
+  await page.locator(".menubar-button", { hasText: menu }).click();
+  return page.locator(`.context-menu [data-action="${id}"]`);
+};
+const runMenu = async (menu, id) => (await menuItem(menu, id)).first().click();
+
 const shot = (name) =>
   page.screenshot({ path: new URL(`${name}.png`, shots).pathname });
 const save = async () => {
@@ -504,7 +511,7 @@ try {
   assert.equal(await page.locator(".ml-table-grid").count(), 1, "刪除表格");
 
   // 偏好設定：關掉行內公式後回到一般文字
-  await page.locator('[data-action="settings"]').click();
+  await runMenu("檔案", "settings");
   await page.locator('[data-syntax="inlineMath"]').uncheck();
   await page.locator("#settings menu button").click();
   await clickText("有序一");
@@ -514,7 +521,7 @@ try {
 
   // ---- 階段 4：檔案樹 ----
   assert.equal((await page.locator("#files").innerText()).trim(), "尚未開啟資料夾");
-  await page.locator('[data-action="openFolder"]').click();
+  await runMenu("檔案", "openFolder");
   await page.waitForSelector(".tree-item");
   assert.equal(await page.locator(".tree-root-name").innerText(), "notes");
   assert.deepEqual(await page.locator(".tree-item").allInnerTexts(), [
@@ -558,10 +565,13 @@ try {
   assert.equal(await opacityOf("第三段"), "0.3", "其他段落淡化");
   await clickText("甲");
   assert.deepEqual(await page.locator(".ml-focused").allInnerTexts(), ["- 甲", "•乙"], "整個清單一起");
+  assert.equal(await (await menuItem("檢視", "focusMode")).getAttribute("aria-checked"), "true");
   assert.equal(
-    await page.locator('[data-action="toggleFocus"]').getAttribute("aria-pressed"),
-    "true",
+    await page.locator('.context-menu [data-action="typewriterMode"]').getAttribute("aria-checked"),
+    "false",
   );
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".context-menu").count(), 0, "Esc 關閉選單");
   await shot("09-focus-mode");
 
   await page.keyboard.press("F9");
@@ -577,7 +587,7 @@ try {
   await page.keyboard.press("F9");
 
   // ---- 階段 4：主題、自訂 CSS、搜尋 ----
-  await page.locator('[data-action="settings"]').click();
+  await runMenu("檔案", "settings");
   await page.locator("#setting-theme").selectOption("dark");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
   assert.equal(
@@ -665,8 +675,7 @@ try {
 
   // ---- 階段 5：匯出 ----
   await page.evaluate(() => (window.__useCoreHtml = true));
-  await page.locator(".menu summary", { hasText: "匯出" }).click();
-  await page.locator('[data-action="exportHtml"]').click();
+  await runMenu("檔案", "exportHtml");
   await page.waitForFunction(() => window.__savedPath === "/notes/匯出.html", null, { timeout: 60000 });
   const exported = await page.evaluate(() => window.__saved);
   assert.ok(exported.startsWith("<!doctype html>"));
@@ -678,7 +687,7 @@ try {
   assert.ok(exported.includes('<nav class="toc">') && exported.includes('href="#清單"'), "目錄含錨點");
   assert.ok(!exported.includes("data-sourcepos"));
   assert.ok(!exported.includes("<script"), "匯出的 HTML 不含指令碼");
-  assert.equal(await page.locator(".menu[open]").count(), 0, "選完後選單收起");
+  assert.equal(await page.locator(".context-menu").count(), 0, "選完後選單收起");
 
   // 匯出的檔案單獨開啟也能正常顯示
   const standalone = await browser.newPage({ viewport: { width: 900, height: 1200 } });
@@ -694,8 +703,7 @@ try {
   await standalone.close();
 
   // PDF：排版放進列印區域並呼叫系統列印
-  await page.locator(".menu summary", { hasText: "匯出" }).click();
-  await page.locator('[data-action="exportPdf"]').click();
+  await runMenu("檔案", "exportPdf");
   await page.waitForFunction(() => window.__printed === 1, null, { timeout: 60000 });
   assert.equal(await page.locator("#print-root").isVisible(), false, "列印區域平常看不到");
   await page.emulateMedia({ media: "print" });
@@ -789,10 +797,10 @@ try {
 
   // 開著預覽時，標題的錨點不會和介面元素的 id 相衝
   await page.evaluate(() => (window.__useCoreHtml = true));
-  await page.locator('[data-action="togglePreview"]').click();
+  await runMenu("檢視", "togglePreview");
   await page.waitForFunction(() => document.querySelector("#preview h2"));
   assert.equal(await page.locator("#preview [id]").count(), 0, "預覽裡的元素不帶 id");
-  await page.locator('[data-action="togglePreview"]').click();
+  await runMenu("檢視", "togglePreview");
   await page.evaluate(() => (window.__useCoreHtml = false));
 
   await page.locator(".tree-file", { hasText: "other.md" }).click();
@@ -873,21 +881,22 @@ try {
   assert.ok(!(await treeNames()).includes("改名後.md"));
 
   // ---- 最近開啟 ----
-  await page.locator(".menu summary", { hasText: "最近" }).click();
-  const recentNames = () => page.locator(".recent-open").evaluateAll((els) => els.map((el) => el.firstChild.textContent));
-  await page.waitForSelector(".recent-open");
+  await page.locator(".menubar-button", { hasText: "檔案" }).click();
+  const recentRows = page.locator(".context-menu .menu-row", { has: page.locator('[data-action="recent"]') });
+  const recentNames = () =>
+    recentRows.locator(".menu-label").evaluateAll((els) => els.map((el) => el.firstChild.textContent));
   const recent = await recentNames();
   assert.ok(!recent.includes("改名後.md") && !recent.includes("新筆記.md"), "刪掉的檔案不留在最近開啟");
   assert.deepEqual(recent.slice(0, 3), ["other.md", "網頁語法.md", "sample.md"], "最近開的排最前面");
   assert.equal(recent.at(-1), "notes", "最近的資料夾");
   // 兩個不同資料夾的 sample.md 都列出來，靠底下的位置區分
-  const samples = page.locator(".recent-row", { hasText: "sample.md" });
+  const samples = recentRows.filter({ hasText: "sample.md" });
   assert.deepEqual(await samples.locator("small").allInnerTexts(), ["tmp", "notes"]);
-  await samples.first().locator(".recent-remove").click();
-  assert.equal(await samples.count(), 1, "可以從清單移除");
-  await page.locator(".recent-open", { hasText: "other.md" }).click();
+  await samples.first().locator(".menu-extra").click();
+  assert.equal(await samples.count(), 1, "可以從清單移除，選單不會關掉");
+  await recentRows.filter({ hasText: "other.md" }).locator(".menu-item").click();
   await page.waitForFunction(() => document.title.startsWith("other.md"));
-  assert.equal(await page.locator(".menu[open]").count(), 0);
+  assert.equal(await page.locator(".context-menu").count(), 0);
 
   // ---- 貼上網頁內容 ----
   const pasteHtml = (html, plain) =>
@@ -1112,6 +1121,65 @@ try {
     `公式原始碼：${JSON.stringify(text.slice(-130))}`,
   );
 
+  // ---- 選單列與右鍵選單 ----
+  // 透過選單套用格式：選取範圍要留著
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("選單測試文字");
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Shift+ArrowLeft");
+  await runMenu("格式", "bold");
+  assert.ok((await save()).endsWith("選單測試**文字**"), "從選單套用粗體，作用在原本選取的文字");
+  assert.equal(await page.locator("#status-selection").innerText(), "已選取 2 字詞 · 2 字元");
+
+  // 滑到另一個選單標題會直接切換
+  await page.locator(".menubar-button", { hasText: "格式" }).click();
+  await page.locator(".menubar-button", { hasText: "段落" }).hover();
+  assert.equal(await page.locator('.context-menu [data-action="heading1"]').count(), 1, "滑過去就切換選單");
+  assert.equal(
+    await page.locator('.context-menu [data-action="heading1"] .menu-hint').innerText(),
+    "Ctrl+1",
+    "選單上顯示快捷鍵",
+  );
+  await page.screenshot({ path: new URL("15-menu.png", shots).pathname, clip: { x: 0, y: 0, width: 1100, height: 620 } });
+  // 方向鍵：往右切到下一個選單，往下移到項目
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.locator('.context-menu [data-action="bold"]').count(), 1);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "italic");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => document.activeElement.closest(".cm-content") !== null), true, "關掉選單後焦點回到編輯區");
+
+  // 檢視選單的勾選狀態
+  await runMenu("檢視", "toggleMode");
+  assert.equal(await (await menuItem("檢視", "toggleMode")).getAttribute("aria-checked"), "true");
+  await page.locator('.context-menu [data-action="toggleMode"]').click();
+  assert.equal(await page.locator(".ml-live").count(), 1);
+
+  // 段落選單：分隔線
+  await page.keyboard.press("Control+End");
+  await runMenu("段落", "horizontalRule");
+  await page.keyboard.type("分隔線之後");
+  assert.ok((await save()).endsWith("**文字**\n\n---\n分隔線之後"));
+
+  // 編輯區的右鍵選單：在連結上多出連結的項目
+  await page.locator(".ml-link", { hasText: "回到範例" }).click({ button: "right" });
+  assert.deepEqual(
+    await page.locator(".context-menu .menu-item .menu-label").allInnerTexts(),
+    ["開啟文件", "複製連結網址", "剪下", "複製", "貼上", "貼上純文字", "粗體", "斜體", "插入連結", "引用", "無序清單", "任務清單", "程式碼區塊", "表格"],
+  );
+  await page.keyboard.press("Escape");
+  // 在一般文字上按右鍵：游標移到那裡，選到的指令作用在那一行
+  await page.locator(".cm-line", { hasText: "第二段" }).first().click({ button: "right" });
+  assert.equal(await page.locator('.context-menu [data-action="openLink"]').count(), 0);
+  await page.locator('.context-menu [data-action="quote"]').click();
+  assert.ok((await save()).includes("\n> 第二段"), "右鍵選單的指令作用在按右鍵的那一行");
+  await page.keyboard.press("Control+z");
+  // 在選單外面點一下就關掉
+  await page.locator(".cm-line", { hasText: "第二段" }).first().click({ button: "right" });
+  await page.locator("#status").click();
+  assert.equal(await page.locator(".context-menu").count(), 0);
+
   // ---- 階段 6：草稿、自動儲存 ----
   await clickText("第二段");
   await page.keyboard.press("End");
@@ -1141,7 +1209,7 @@ try {
   await save();
   await page.waitForFunction(() => window.__draftCleared >= 1);
 
-  await page.locator('[data-action="settings"]').click();
+  await runMenu("檔案", "settings");
   await page.locator("#setting-autosave").check();
   await page.locator("#settings menu button").click();
   await clickText("第二段");
@@ -1152,7 +1220,7 @@ try {
   assert.ok((await page.evaluate(() => window.__saved)).includes("自動存"), "停止輸入後自動存檔");
   assert.ok((await page.locator("#status-message").innerText()).startsWith("已自動儲存"));
   assert.ok(!(await page.title()).startsWith("●"), "存檔後不再標示為未儲存");
-  await page.locator('[data-action="settings"]').click();
+  await runMenu("檔案", "settings");
   await page.locator("#setting-autosave").uncheck();
 
   // ---- 階段 6：自訂快捷鍵 ----
@@ -1180,7 +1248,7 @@ try {
   await page.keyboard.press("Control+Shift+b");
   assert.ok((await save()).includes("- **甲**"), "新的按鍵生效");
 
-  await page.locator('[data-action="settings"]').click();
+  await runMenu("檔案", "settings");
   await keyRow("粗體").locator(".key-reset").click();
   assert.equal(await keyRow("粗體").locator(".key-button").innerText(), "Ctrl+B", "還原成預設值");
   await page.locator("#settings menu button").click();

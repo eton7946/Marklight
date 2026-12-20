@@ -36,6 +36,7 @@ describe("mergeSettings", () => {
       typewriterMode: true,
       folder: "C:\\notes",
       autoSave: true,
+      exportEmbedImages: false,
       recentFiles: ["C:\\notes\\a.md"],
       recentFolders: ["C:\\notes"],
       keys: { bold: "Mod-Shift-b", focus: "" },

@@ -7,32 +7,7 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <header id="toolbar">
-      <button data-action="new" title="Ctrl+N">新增</button>
-      <button data-action="open" title="Ctrl+O">開啟</button>
-      <button data-action="openFolder" title="Ctrl+Shift+O">開啟資料夾</button>
-      <details class="menu">
-        <summary>最近</summary>
-        <div class="menu-items" id="recent-items"></div>
-      </details>
-      <button data-action="save" title="Ctrl+S">儲存</button>
-      <button data-action="saveAs" title="Ctrl+Shift+S">另存新檔</button>
-      <button data-action="insertTable" title="Ctrl+T">插入表格</button>
-      <details class="menu">
-        <summary>匯出</summary>
-        <div class="menu-items">
-          <button data-action="exportHtml">HTML…</button>
-          <button data-action="exportPdf" title="在列印對話框選「另存為 PDF」">PDF（列印）…</button>
-        </div>
-      </details>
-      <span class="spacer"></span>
-      <button data-action="toggleFocus" title="F8" aria-pressed="false">專注</button>
-      <button data-action="toggleTypewriter" title="F9" aria-pressed="false">打字機</button>
-      <button data-action="settings">偏好設定</button>
-      <button data-action="toggleSidebar" title="Ctrl+Shift+L">側欄</button>
-      <button data-action="toggleMode" title="Ctrl+/">原始碼模式</button>
-      <button data-action="togglePreview" title="Ctrl+Shift+P">預覽</button>
-    </header>
+    <header id="menubar"></header>
     <main id="workspace" class="hide-preview">
       <aside id="sidebar" data-tab="outline">
         <div class="tabs" role="tablist">
@@ -50,6 +25,7 @@
     <footer id="status">
       <span id="status-message"></span>
       <span class="spacer"></span>
+      <span id="status-selection"></span>
       <span id="status-mode">即時渲染</span>
       <span id="status-count"></span>
       <span id="status-eol"></span>
@@ -85,6 +61,10 @@
           <label>
             <input type="checkbox" id="setting-autosave" />
             自動儲存（停止輸入 2 秒後存檔；未存過檔的新文件不適用）
+          </label>
+          <label>
+            <input type="checkbox" id="setting-embed-images" />
+            匯出 HTML 時把本機圖片內嵌進檔案
           </label>
         </fieldset>
         <fieldset>

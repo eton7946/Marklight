@@ -108,7 +108,7 @@ body {
   flex: 1;
 }
 
-#toolbar,
+#menubar,
 #status {
   display: flex;
   align-items: center;
@@ -335,6 +335,74 @@ button[aria-pressed="true"] {
   border: 1px solid var(--accent);
   border-radius: 4px;
   outline: none;
+}
+
+/* 選單列 */
+#menubar {
+  gap: 0;
+  padding: 2px 6px;
+}
+
+.menubar-button {
+  padding: 3px 12px;
+  border-radius: 5px;
+}
+
+.menubar-button[aria-expanded="true"] {
+  background: var(--border);
+}
+
+.menu-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+
+.menu-item {
+  display: grid;
+  grid-template-columns: 1.2em 1fr auto;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  border-radius: 5px;
+}
+
+.menu-item:disabled {
+  color: var(--fg-soft);
+  cursor: default;
+}
+
+.menu-item:focus-visible,
+.menu-item:hover:not(:disabled) {
+  background: var(--border);
+  outline: none;
+}
+
+.menu-label {
+  display: grid;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
+.menu-label small {
+  color: var(--fg-soft);
+  font-size: 11px;
+}
+
+.menu-hint {
+  padding-left: 24px;
+  color: var(--fg-soft);
+  font-size: 12px;
+}
+
+.menu-check {
+  color: var(--accent);
+}
+
+.menu-extra {
+  padding: 0 8px;
+  color: var(--fg-soft);
 }
 
 /* 右鍵選單 */

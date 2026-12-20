@@ -94,6 +94,60 @@ pub fn import_image(
     save_image(dir, &name, &bytes)
 }
 
+/// 內嵌圖片的大小上限。超過的圖片不內嵌，匯出的 HTML 才不會大到打不開。
+pub const MAX_EMBED_BYTES: u64 = 20 * 1024 * 1024;
+
+fn mime_type(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        _ => return None,
+    })
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// 把圖片檔讀成 `data:` 網址，匯出單一檔案的 HTML 時用來內嵌圖片。
+/// 只接受圖片副檔名；檔案太大或不是圖片時回傳錯誤，呼叫端就維持原本的路徑。
+pub fn data_uri(path: impl AsRef<Path>) -> Result<String, DocumentError> {
+    let path = path.as_ref();
+    let mime = mime_type(path)
+        .ok_or_else(|| DocumentError::InvalidName(path.to_string_lossy().into_owned()))?;
+    let size = fs::metadata(path)?.len();
+    if size > MAX_EMBED_BYTES {
+        return Err(std::io::Error::other(format!("圖片太大（{size} 位元組），不內嵌")).into());
+    }
+    Ok(format!("data:{mime};base64,{}", base64(&fs::read(path)?)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +217,42 @@ mod tests {
         assert!(is_image(Path::new("a.PNG")));
         assert!(is_image(Path::new("b.webp")));
         assert!(!is_image(Path::new("c.md")));
+    }
+
+    #[test]
+    fn base64_matches_known_vectors() {
+        for (input, expected) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(input.as_bytes()), expected);
+        }
+        assert_eq!(base64(&[0xff, 0xfe, 0xfd]), "//79");
+    }
+
+    #[test]
+    fn data_uri_for_images_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("a.PNG");
+        fs::write(&png, b"foobar").unwrap();
+        assert_eq!(data_uri(&png).unwrap(), "data:image/png;base64,Zm9vYmFy");
+
+        let svg = dir.path().join("b.svg");
+        fs::write(&svg, b"<svg/>").unwrap();
+        assert!(data_uri(&svg)
+            .unwrap()
+            .starts_with("data:image/svg+xml;base64,"));
+
+        // 不是圖片的檔案不能用這個管道讀出來
+        let secret = dir.path().join("secret.txt");
+        fs::write(&secret, b"password").unwrap();
+        assert!(data_uri(&secret).is_err());
+        assert!(data_uri(dir.path().join("id_rsa")).is_err());
+        assert!(data_uri(dir.path().join("missing.png")).is_err());
     }
 }
