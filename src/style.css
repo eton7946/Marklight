@@ -1,4 +1,4 @@
-:root {
+:where(:root) {
   color-scheme: light dark;
   --bg: #ffffff;
   --bg-soft: #f6f7f9;
@@ -24,12 +24,14 @@
 /*
  * 主題：html 上的 data-theme 決定配色；沒有這個屬性時跟隨系統。
  * 暗色的變數寫了兩次（明確選擇、跟隨系統），改的時候兩處都要改。
+ * 選擇器包在 :where() 裡、不佔權重：自訂主題只要寫 :root { --bg: … } 就蓋得過，
+ * 不必知道目前用的是哪一套底色。
  */
-:root[data-theme="light"] {
+:where(:root[data-theme="light"]) {
   color-scheme: light;
 }
 
-:root[data-theme="dark"] {
+:where(:root[data-theme="dark"]) {
   color-scheme: dark;
   --bg: #1c1e22;
   --bg-soft: #24272c;
@@ -49,7 +51,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
+  :where(:root:not([data-theme])) {
     --bg: #1c1e22;
     --bg-soft: #24272c;
     --fg: #d9dce1;
@@ -68,7 +70,7 @@
   }
 }
 
-:root[data-theme="sepia"] {
+:where(:root[data-theme="sepia"]) {
   color-scheme: light;
   --bg: #f8f1e3;
   --bg-soft: #efe6d3;
@@ -1410,4 +1412,16 @@ body.tree-dragging * {
   margin: 1em 0;
   text-align: center;
   white-space: pre-wrap;
+}
+
+.setting-note {
+  margin: 4px 0 8px;
+  color: var(--fg-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.setting-note button {
+  font-size: 12px;
+  padding: 1px 8px;
 }
