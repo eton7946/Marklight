@@ -8,6 +8,7 @@
 //! - [`render`]：Markdown 轉 HTML（GFM 加上 Typora 文件列出的擴充語法）
 //! - [`search`]：在資料夾裡跨檔案搜尋
 //! - [`sanitize`]：原始 HTML 的白名單消毒
+//! - [`pandoc`]：呼叫使用者安裝的 Pandoc，匯出成 Word 等格式
 //! - [`outline`]：擷取標題大綱
 //! - [`stats`]：字數統計（支援中日韓文字）
 
@@ -16,6 +17,7 @@ pub mod drafts;
 pub mod files;
 pub mod images;
 pub mod outline;
+pub mod pandoc;
 pub mod render;
 pub mod sanitize;
 pub mod search;

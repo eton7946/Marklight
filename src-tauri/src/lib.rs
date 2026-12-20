@@ -144,6 +144,32 @@ async fn image_data_uri(path: PathBuf) -> Result<String, String> {
     marklight_core::images::data_uri(&path).map_err(|e| e.to_string())
 }
 
+/// 使用者安裝的 Pandoc 版本；沒有安裝時回傳 None。
+#[tauri::command]
+async fn pandoc_version() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| marklight_core::pandoc::version("pandoc"))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// 用 Pandoc 匯出成 Word 等格式。`document_path` 是目前文件的路徑，用來找相對路徑的圖片。
+#[tauri::command]
+async fn pandoc_export(
+    markdown: String,
+    format: marklight_core::pandoc::Format,
+    output: PathBuf,
+    document_path: Option<PathBuf>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let resource_dir = document_path.as_deref().and_then(|p| p.parent());
+        marklight_core::pandoc::export("pandoc", &markdown, format, &output, resource_dir)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 開啟系統的列印對話框（匯出 PDF 用）。
 #[tauri::command]
 fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
@@ -214,6 +240,8 @@ pub fn run() {
             import_image,
             image_data_uri,
             print_window,
+            pandoc_version,
+            pandoc_export,
             write_draft,
             read_draft,
             clear_draft,

@@ -18,6 +18,10 @@ pub enum DocumentError {
     AlreadyExists(String),
     #[error("搜尋的正規表示式有誤：{0}")]
     InvalidPattern(String),
+    #[error("找不到 Pandoc。請先安裝（https://pandoc.org/installing.html），並確認在命令列可以執行 pandoc")]
+    PandocMissing,
+    #[error("Pandoc 轉換失敗：{0}")]
+    Pandoc(String),
     #[error("無法移到資源回收筒：{0}")]
     Trash(String),
 }

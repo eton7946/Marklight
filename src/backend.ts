@@ -115,3 +115,15 @@ export interface SearchResults {
 
 export const searchDirectory = (root: string, query: string, options: SearchOptions) =>
   invoke<SearchResults>("search_directory", { root, query, options });
+
+export type PandocFormat = "docx" | "odt" | "rtf" | "epub" | "latex";
+
+/** 使用者安裝的 Pandoc 版本；沒有安裝時是 null。 */
+export const pandocVersion = () => invoke<string | null>("pandoc_version");
+
+export const pandocExport = (
+  markdown: string,
+  format: PandocFormat,
+  output: string,
+  documentPath: string | null,
+) => invoke<void>("pandoc_export", { markdown, format, output, documentPath });
