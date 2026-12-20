@@ -1,3 +1,5 @@
+import { redo, selectAll, undo } from "@codemirror/commands";
+import { openSearchPanel } from "@codemirror/search";
 import { EditorView, type KeyBinding } from "@codemirror/view";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -15,12 +17,21 @@ import {
   setSyntaxSettings,
   setViewModes,
 } from "./editor";
-import { exportTitle, htmlDocument, prepareExportBody, stagePrint } from "./export";
+import {
+  embedLocalImages,
+  exportTitle,
+  htmlDocument,
+  prepareExportBody,
+  stagePrint,
+} from "./export";
 import { FileTree, baseName, isWithin, rebasePath } from "./file-tree";
 import { formatCommands } from "./format";
 import { insertImages } from "./images";
+import { type MenuItem, createMenuBar, showContextMenu } from "./menu";
+import { htmlToMarkdown, pastesAsPlainText } from "./paste";
 import { effectiveKeys, findConflict, formatKey, keyFromEvent, withKey } from "./keys";
 import {
+  classifyLink,
   dirname,
   isDocumentPath,
   isImagePath,
@@ -28,11 +39,12 @@ import {
   relativePath,
   resolveLocalPath,
 } from "./paths";
-import type { DocumentContext } from "./live-preview";
+import { type DocumentContext, linkTargetAt } from "./live-preview";
 import { renderMath, replaceMathElements } from "./math";
 import { addRecent, describeRecent, removeRecent } from "./recent";
 import { type Theme, loadSettings, saveSettings } from "./settings";
 import { insertTable } from "./table-widget";
+import { countWords, readingMinutes } from "./word-count";
 import type { Heading, LineEnding } from "./backend";
 
 const MD_FILTER = [{ name: "Markdown", extensions: ["md", "markdown", "txt"] }];
@@ -49,6 +61,7 @@ const els = {
   preview: $("preview"),
   message: $("status-message"),
   count: $("status-count"),
+  selection: $("status-selection"),
   eol: $("status-eol"),
   mode: $("status-mode"),
 };
@@ -102,6 +115,7 @@ function createState(text: string) {
     syntax: settings.syntax,
     view: viewModes(),
     onChange: onTextChanged,
+    onSelectionChange: showSelectionCount,
     keys: keyBindings(),
   });
 }
@@ -169,22 +183,10 @@ function viewModes() {
   return { focus: settings.focusMode, typewriter: settings.typewriterMode };
 }
 
-function syncViewButtons() {
-  for (const [action, on] of [
-    ["toggleFocus", settings.focusMode],
-    ["toggleTypewriter", settings.typewriterMode],
-  ] as const) {
-    document
-      .querySelector(`[data-action="${action}"]`)
-      ?.setAttribute("aria-pressed", String(on));
-  }
-}
-
 function toggleView(key: "focusMode" | "typewriterMode") {
   settings[key] = !settings[key];
   saveSettings(settings);
   setViewModes(view, viewModes());
-  syncViewButtons();
 }
 
 function toggleMode() {
@@ -318,8 +320,26 @@ async function refreshAnalysis() {
   els.preview.replaceChildren(holder.content);
   renderOutline(result.outline);
   const { words, characters, lines } = result.wordCount;
-  els.count.textContent = `${words} 字詞 · ${characters} 字元 · ${lines} 行`;
+  const minutes = readingMinutes(words);
+  els.count.textContent =
+    `${words} 字詞 · ${characters} 字元 · ${lines} 行` +
+    (minutes > 0 ? ` · 約 ${minutes} 分鐘` : "");
   els.eol.textContent = doc.lineEnding.toUpperCase() + (doc.bom ? " · BOM" : "");
+}
+
+/** 有選取文字時，在狀態列顯示選到的字數。 */
+function showSelectionCount() {
+  const { state } = view;
+  let text = "";
+  for (const range of state.selection.ranges) {
+    if (!range.empty) text += state.sliceDoc(range.from, range.to) + "\n";
+  }
+  if (text === "") {
+    els.selection.textContent = "";
+    return;
+  }
+  const { words, characters } = countWords(text);
+  els.selection.textContent = `已選取 ${words} 字詞 · ${characters} 字元`;
 }
 
 function renderOutline(headings: Heading[]) {
@@ -489,13 +509,25 @@ async function exportHtml() {
     defaultPath: doc.path ? doc.path.replace(/\.[^.\\/]+$/, ".html") : `${exportName()}.html`,
   });
   if (!path) return;
+  let missing: string[] = [];
+  if (settings.exportEmbedImages) {
+    missing = await embedLocalImages(
+      body,
+      (src) => resolveLocalPath(src, doc.path),
+      backend.imageDataUri,
+    );
+  }
   try {
     await backend.saveDocument(path, {
       text: htmlDocument(exportTitle(body, exportName()), body.innerHTML),
       lineEnding: "lf",
       bom: false,
     });
-    setStatus(`已匯出 ${fileName(path)}`);
+    setStatus(
+      missing.length > 0
+        ? `已匯出 ${fileName(path)}，有 ${missing.length} 張圖片沒有內嵌（找不到或太大）`
+        : `已匯出 ${fileName(path)}`,
+    );
   } catch (err) {
     await message(String(err), { title: "無法匯出", kind: "error" });
   }
@@ -573,7 +605,6 @@ window.addEventListener("focus", () => {
 
 const RECENT_FILES = 10;
 const RECENT_FOLDERS = 5;
-const recentMenu = $("recent-items");
 
 function rememberFile(path: string) {
   settings.recentFiles = addRecent(settings.recentFiles, path, RECENT_FILES);
@@ -597,63 +628,36 @@ function renameRecent(oldPath: string, newPath: string) {
   saveSettings(settings);
 }
 
-/** 每次打開選單時重畫，內容才是最新的。 */
-function renderRecentMenu() {
-  const section = (title: string, paths: string[], open: (path: string) => void) => {
-    if (paths.length === 0) return [];
-    const heading = document.createElement("div");
-    heading.className = "menu-heading";
-    heading.textContent = title;
-    return [
-      heading,
-      ...paths.map((path) => {
-        const { name, location } = describeRecent(path);
-        const row = document.createElement("div");
-        row.className = "recent-row";
-
-        const item = document.createElement("button");
-        item.type = "button";
-        item.className = "recent-open";
-        item.title = path;
-        item.append(name);
-        if (location) {
-          const where = document.createElement("small");
-          where.textContent = location;
-          item.append(where);
-        }
-        item.addEventListener("click", () => {
-          recentMenu.closest("details")?.removeAttribute("open");
-          open(path);
-        });
-
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.className = "recent-remove";
-        remove.textContent = "×";
-        remove.title = "從清單移除";
-        remove.addEventListener("click", () => {
-          settings.recentFiles = removeRecent(settings.recentFiles, path);
-          settings.recentFolders = removeRecent(settings.recentFolders, path);
-          saveSettings(settings);
-          renderRecentMenu();
-        });
-        row.append(item, remove);
-        return row;
-      }),
-    ];
-  };
-
-  const rows = [
-    ...section("檔案", settings.recentFiles, (path) => void openWithConfirm(path)),
-    ...section("資料夾", settings.recentFolders, (path) => void openRecentFolder(path)),
+/** 「檔案」選單裡的最近開啟清單。 */
+function recentItems(): MenuItem[] {
+  const section = (title: string, paths: string[], open: (path: string) => void): MenuItem[] =>
+    paths.length === 0
+      ? []
+      : [
+          { heading: true, label: title },
+          ...paths.map((path): MenuItem => {
+            const { name, location } = describeRecent(path);
+            return {
+              id: "recent",
+              label: name,
+              detail: location,
+              run: () => open(path),
+              action: {
+                label: "×",
+                title: "從清單移除",
+                run: () => {
+                  settings.recentFiles = removeRecent(settings.recentFiles, path);
+                  settings.recentFolders = removeRecent(settings.recentFolders, path);
+                  saveSettings(settings);
+                },
+              },
+            };
+          }),
+        ];
+  return [
+    ...section("最近開啟的檔案", settings.recentFiles, (path) => void openWithConfirm(path)),
+    ...section("最近開啟的資料夾", settings.recentFolders, (path) => void openRecentFolder(path)),
   ];
-  if (rows.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "menu-heading";
-    empty.textContent = "還沒有紀錄";
-    rows.push(empty);
-  }
-  recentMenu.replaceChildren(...rows);
 }
 
 async function openRecentFolder(path: string) {
@@ -664,9 +668,6 @@ async function openRecentFolder(path: string) {
   await message(`找不到資料夾：\n${path}`, { title: "無法開啟", kind: "error" });
 }
 
-recentMenu.closest("details")!.addEventListener("toggle", (event) => {
-  if ((event.target as HTMLDetailsElement).open) renderRecentMenu();
-});
 
 function showTab(tab: "files" | "outline") {
   els.sidebar.dataset.tab = tab;
@@ -760,6 +761,7 @@ function applyAppearance() {
 }
 
 const autoSaveBox = $<HTMLInputElement>("setting-autosave");
+const embedBox = $<HTMLInputElement>("setting-embed-images");
 const keyList = $("setting-keys");
 /** 正在等使用者按下新按鍵的指令代號。 */
 let capturing: string | null = null;
@@ -881,6 +883,7 @@ function openSettings() {
   themeSelect.value = settings.theme;
   cssInput.value = settings.customCss;
   autoSaveBox.checked = settings.autoSave;
+  embedBox.checked = settings.exportEmbedImages;
   capturing = null;
   renderKeyList();
   settingsDialog.showModal();
@@ -896,6 +899,8 @@ settingsDialog.addEventListener("change", (event) => {
   } else if (target === cssInput) {
     settings.customCss = cssInput.value;
     applyAppearance();
+  } else if (target === embedBox) {
+    settings.exportEmbedImages = embedBox.checked;
   } else if (target === autoSaveBox) {
     settings.autoSave = autoSaveBox.checked;
     if (settings.autoSave) scheduleSafetyNet();
@@ -914,33 +919,213 @@ settingsDialog.addEventListener("close", () => view.focus());
 
 // ---- 事件繫結 ------------------------------------------------------------
 
-const actions: Record<string, () => unknown> = {
-  new: newFile,
-  open: openFile,
-  openFolder,
-  save: saveFile,
-  saveAs: saveFileAs,
-  togglePreview: () => togglePane("preview"),
-  toggleMode,
-  toggleSidebar: () => togglePane("sidebar"),
-  toggleFocus: () => toggleView("focusMode"),
-  toggleTypewriter: () => toggleView("typewriterMode"),
-  insertTable: () => {
-    if (mode !== "live") toggleMode();
-    insertTable(view);
-  },
-  settings: openSettings,
-  exportHtml,
-  exportPdf,
-};
+// ---- 選單列與右鍵選單 ----------------------------------------------------
 
-document.getElementById("toolbar")!.addEventListener("click", (event) => {
-  const button = (event.target as HTMLElement).closest("button");
-  const action = button?.dataset.action;
-  if (!action) return;
-  // 選了下拉選單裡的項目就把選單收起來
-  button.closest("details")?.removeAttribute("open");
-  void actions[action]?.();
+/** 剪貼簿的內容貼進編輯區。`plain` 為 true 時不轉換格式。 */
+async function pasteFromClipboard(plain: boolean) {
+  view.focus();
+  try {
+    let text: string | null = null;
+    if (!plain && !pastesAsPlainText(view.state) && navigator.clipboard.read) {
+      for (const item of await navigator.clipboard.read()) {
+        if (item.types.includes("text/html")) {
+          text = htmlToMarkdown(await (await item.getType("text/html")).text());
+        }
+        if (text === null && item.types.includes("text/plain")) {
+          text = await (await item.getType("text/plain")).text();
+        }
+      }
+    }
+    text ??= await navigator.clipboard.readText();
+    if (text) {
+      view.dispatch(view.state.replaceSelection(text), {
+        scrollIntoView: true,
+        userEvent: "input.paste",
+      });
+    }
+  } catch {
+    setStatus(`無法讀取剪貼簿，請改用 ${formatKey(plain ? "Mod-Shift-v" : "Mod-v", isMac)}`);
+  }
+}
+
+function insertHorizontalRule() {
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const blank = line.text.trim() === "";
+  const insert = blank ? "---\n" : "\n\n---\n";
+  view.dispatch({
+    changes: { from: blank ? line.from : line.to, to: line.to, insert },
+    selection: { anchor: (blank ? line.from : line.to) + insert.length },
+    scrollIntoView: true,
+    userEvent: "input",
+  });
+}
+
+function insertTableHere() {
+  if (mode !== "live") toggleMode();
+  insertTable(view);
+}
+
+/** 把指令表裡的指令變成選單項目；快捷鍵提示用目前生效的按鍵。 */
+function commandItems(ids: string[], checks: Record<string, boolean> = {}): MenuItem[] {
+  const commands = appCommands();
+  const keys = effectiveKeys(commands, settings.keys);
+  return ids.map((id): MenuItem => {
+    if (id === "-") return { separator: true };
+    const command = commands.find((c) => c.id === id)!;
+    const key = keys.get(id) ?? "";
+    return {
+      id,
+      label: command.label,
+      hint: key ? formatKey(key, isMac) : "",
+      checked: id in checks ? checks[id] : undefined,
+      run: () => {
+        view.focus();
+        command.run?.(view);
+      },
+    };
+  });
+}
+
+/** 編輯器內建、不在指令表裡的操作（復原、尋找等）。按鍵是固定的。 */
+function builtin(id: string, label: string, key: string, run: () => unknown): MenuItem {
+  return {
+    id,
+    label,
+    hint: key ? formatKey(key, isMac) : "",
+    run: () => {
+      view.focus();
+      void run();
+    },
+  };
+}
+
+const clipboardItems = (): MenuItem[] => [
+  builtin("cut", "剪下", "Mod-x", () => document.execCommand("cut")),
+  builtin("copy", "複製", "Mod-c", () => document.execCommand("copy")),
+  builtin("paste", "貼上", "Mod-v", () => pasteFromClipboard(false)),
+  builtin("pastePlain", "貼上純文字", "Mod-Shift-v", () => pasteFromClipboard(true)),
+];
+
+const menuBar = createMenuBar(
+  $("menubar"),
+  [
+    {
+      label: "檔案",
+      items: () => [
+        ...commandItems(["new", "open", "openFolder", "-", "save", "saveAs", "-", "exportHtml", "exportPdf", "-"]),
+        { id: "settings", label: "偏好設定…", run: openSettings },
+        ...(settings.recentFiles.length + settings.recentFolders.length > 0
+          ? [{ separator: true } as MenuItem, ...recentItems()]
+          : []),
+      ],
+    },
+    {
+      label: "編輯",
+      items: () => [
+        builtin("undo", "復原", "Mod-z", () => undo(view)),
+        builtin("redo", "重做", isMac ? "Mod-Shift-z" : "Mod-y", () => redo(view)),
+        { separator: true },
+        ...clipboardItems(),
+        { separator: true },
+        builtin("selectAll", "全選", "Mod-a", () => selectAll(view)),
+        builtin("find", "尋找與取代", "Mod-f", () => openSearchPanel(view)),
+      ],
+    },
+    {
+      label: "段落",
+      items: () => [
+        ...commandItems([
+          "heading1", "heading2", "heading3", "heading4", "heading5", "heading6", "paragraph",
+          "-", "headingUp", "headingDown",
+          "-", "quote", "orderedList", "bulletList", "taskList",
+          "-", "codeBlock", "mathBlock",
+        ]),
+        builtin("insertTable", "表格", "Mod-t", insertTableHere),
+        builtin("horizontalRule", "分隔線", "", insertHorizontalRule),
+      ],
+    },
+    {
+      label: "格式",
+      items: () =>
+        commandItems(["bold", "italic", "underline", "strikethrough", "inlineCode", "-", "link", "image"]),
+    },
+    {
+      label: "檢視",
+      items: () =>
+        commandItems(
+          ["toggleMode", "-", "toggleSidebar", "togglePreview", "-", "focusMode", "typewriterMode"],
+          {
+            toggleMode: mode === "source",
+            toggleSidebar: !els.workspace.classList.contains("hide-sidebar"),
+            togglePreview: !els.workspace.classList.contains("hide-preview"),
+            focusMode: settings.focusMode,
+            typewriterMode: settings.typewriterMode,
+          },
+        ),
+    },
+  ],
+  // 選單關掉後把焦點還給編輯區（對話框開著時不搶）
+  () => {
+    if (!document.querySelector("dialog[open]")) view.focus();
+  },
+);
+void menuBar;
+
+// 右鍵選單。輸入欄位保留系統原生的選單；其餘地方不顯示 WebView 內建的（重新整理、檢查等）。
+document.addEventListener("contextmenu", (event) => {
+  const target = event.target as HTMLElement;
+  if (target.closest("input, textarea")) return;
+  // 檔案樹有自己的選單
+  if (target.closest("#files")) return;
+  event.preventDefault();
+
+  const cell = target.closest<HTMLElement>(".ml-table-grid th, .ml-table-grid td");
+  if (cell) {
+    // 表格儲存格：只提供剪貼簿操作，作用在儲存格自己的文字上
+    showContextMenu(event.clientX, event.clientY, [
+      { id: "cut", label: "剪下", hint: formatKey("Mod-x", isMac), run: () => document.execCommand("cut") },
+      { id: "copy", label: "複製", hint: formatKey("Mod-c", isMac), run: () => document.execCommand("copy") },
+    ]);
+    return;
+  }
+  if (!target.closest(".cm-content")) return;
+
+  // 在選取範圍外按右鍵：先把游標移到那裡，指令才會作用在看到的位置
+  const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+  const { main } = view.state.selection;
+  if (pos !== null && (main.empty || pos < main.from || pos > main.to)) {
+    view.dispatch({ selection: { anchor: pos } });
+  }
+  const url = pos === null ? null : linkTargetAt(view.state, pos);
+  const linkItems: MenuItem[] = [];
+  if (url) {
+    const target = classifyLink(url);
+    if (target.kind === "external") {
+      linkItems.push({
+        id: "openLink",
+        label: "開啟連結",
+        run: () => editorContext().openExternal(target.url),
+      });
+    } else if (target.kind === "file") {
+      const path = resolveLocalPath(target.path, doc.path);
+      if (path) linkItems.push({ id: "openLink", label: "開啟文件", run: () => void openWithConfirm(path) });
+    }
+    linkItems.push(
+      {
+        id: "copyLink",
+        label: "複製連結網址",
+        run: () => void navigator.clipboard.writeText(url).catch(() => setStatus("無法寫入剪貼簿")),
+      },
+      { separator: true },
+    );
+  }
+  showContextMenu(event.clientX, event.clientY, [
+    ...linkItems,
+    ...clipboardItems(),
+    { separator: true },
+    ...commandItems(["bold", "italic", "link", "-", "quote", "bulletList", "taskList", "codeBlock"]),
+    builtin("insertTable", "表格", "Mod-t", insertTableHere),
+  ]);
 });
 
 void appWindow.onCloseRequested(async (event) => {
@@ -953,7 +1138,6 @@ void appWindow.onCloseRequested(async (event) => {
 });
 
 applyAppearance();
-syncViewButtons();
 showTab("outline");
 updateTitle();
 void refreshAnalysis();

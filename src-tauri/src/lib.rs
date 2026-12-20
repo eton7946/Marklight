@@ -123,6 +123,12 @@ async fn import_image(source: PathBuf, dir: PathBuf) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 把本機圖片讀成 data: 網址，匯出 HTML 時內嵌用。只接受圖片副檔名。
+#[tauri::command]
+async fn image_data_uri(path: PathBuf) -> Result<String, String> {
+    marklight_core::images::data_uri(&path).map_err(|e| e.to_string())
+}
+
 /// 開啟系統的列印對話框（匯出 PDF 用）。
 #[tauri::command]
 fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
@@ -190,6 +196,7 @@ pub fn run() {
             trash_path,
             save_image,
             import_image,
+            image_data_uri,
             print_window,
             write_draft,
             read_draft,

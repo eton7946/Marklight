@@ -88,3 +88,6 @@ export const renamePath = (path: string, newName: string) =>
   invoke<string>("rename_path", { path, newName });
 /** 移到資源回收筒。 */
 export const trashPath = (path: string) => invoke<void>("trash_path", { path });
+
+/** 把本機圖片讀成 data: 網址（匯出時內嵌用）。 */
+export const imageDataUri = (path: string) => invoke<string>("image_data_uri", { path });

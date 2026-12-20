@@ -142,6 +142,8 @@ export interface EditorOptions {
   /** 可自訂的快捷鍵（開檔、存檔、粗體等），優先於編輯器內建鍵位。 */
   keys: KeyBinding[];
   onChange: () => void;
+  /** 選取範圍改變時通知（狀態列顯示選取的字數）。 */
+  onSelectionChange: () => void;
 }
 
 export function createEditorState(options: EditorOptions): EditorState {
@@ -179,6 +181,7 @@ export function createEditorState(options: EditorOptions): EditorState {
       ]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) options.onChange();
+        if (update.selectionSet || update.docChanged) options.onSelectionChange();
       }),
     ],
   });

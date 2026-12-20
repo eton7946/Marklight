@@ -16,6 +16,8 @@ export interface Settings {
   folder: string | null;
   /** 停止輸入幾秒後自動存檔（只對已經存過檔的文件）。 */
   autoSave: boolean;
+  /** 匯出 HTML 時把本機圖片內嵌進檔案。 */
+  exportEmbedImages: boolean;
   /** 最近開啟的檔案與資料夾，最新的在前。 */
   recentFiles: string[];
   recentFolders: string[];
@@ -40,6 +42,7 @@ export const defaultSettings = (): Settings => ({
   typewriterMode: false,
   folder: null,
   autoSave: false,
+  exportEmbedImages: true,
   recentFiles: [],
   recentFolders: [],
   keys: {},
@@ -63,6 +66,7 @@ export function mergeSettings(saved: unknown): Settings {
   if (typeof s.typewriterMode === "boolean") settings.typewriterMode = s.typewriterMode;
   if (typeof s.folder === "string" && s.folder !== "") settings.folder = s.folder;
   if (typeof s.autoSave === "boolean") settings.autoSave = s.autoSave;
+  if (typeof s.exportEmbedImages === "boolean") settings.exportEmbedImages = s.exportEmbedImages;
   for (const key of ["recentFiles", "recentFolders"] as const) {
     if (Array.isArray(s[key])) {
       settings[key] = s[key].filter((item): item is string => typeof item === "string").slice(0, 20);

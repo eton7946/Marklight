@@ -1,6 +1,10 @@
 // 匯出：把核心產生的 HTML 補上公式、圖表、目錄，組成可獨立開啟的單一 HTML 檔，
 // 或放進列印專用的區域交給系統列印（另存成 PDF）。
 
+import { LanguageDescription } from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
+import { classHighlighter, highlightCode } from "@lezer/highlight";
+
 import { renderDiagram } from "./diagram";
 import { renderMathML, replaceMathElements } from "./math";
 
@@ -32,6 +36,16 @@ th { background: #f6f7f9; }
 img { max-width: 100%; }
 hr { border: 0; border-top: 1px solid #e3e5e8; margin: 2em 0; }
 mark { background: #fff3a3; }
+.tok-keyword, .tok-operatorKeyword, .tok-modifier { color: #cf222e; }
+.tok-string, .tok-string2, .tok-regexp { color: #0a3069; }
+.tok-number, .tok-bool, .tok-atom, .tok-literal { color: #0550ae; }
+.tok-comment { color: #6e7781; font-style: italic; }
+.tok-typeName, .tok-className, .tok-namespace { color: #953800; }
+.tok-variableName.tok-definition, .tok-propertyName.tok-definition, .tok-macroName { color: #8250df; }
+.tok-meta, .tok-labelName { color: #6e7781; }
+.tok-heading { font-weight: 600; }
+.tok-link, .tok-url { color: #2f6fde; }
+.tok-invalid { color: #cf222e; }
 li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.4em; }
 .math-display { margin: 1em 0; text-align: center; overflow-x: auto; }
 .diagram { margin: 1em 0; text-align: center; }
@@ -74,6 +88,43 @@ ${body}
 </body>
 </html>
 `;
+}
+
+/**
+ * 替程式碼區塊上色。語法解析器依語言動態載入；不認得的語言維持原樣。
+ * 輸出只有帶類別名稱的 <span>，樣式在 EXPORT_CSS 裡。
+ */
+export async function highlightCodeBlocks(root: ParentNode): Promise<void> {
+  for (const code of root.querySelectorAll<HTMLElement>('pre > code[class*="language-"]')) {
+    const name = /language-([^\s]+)/.exec(code.className)?.[1] ?? "";
+    if (name === "mermaid" || name === "math" || code.hasAttribute("data-math-style")) continue;
+    const description = LanguageDescription.matchLanguageName(languages, name, true);
+    if (!description) continue;
+    try {
+      const support = await description.load();
+      const text = code.textContent ?? "";
+      const out = document.createDocumentFragment();
+      highlightCode(
+        text,
+        support.language.parser.parse(text),
+        classHighlighter,
+        (piece, classes) => {
+          if (!classes) {
+            out.append(piece);
+            return;
+          }
+          const span = document.createElement("span");
+          span.className = classes;
+          span.textContent = piece;
+          out.append(span);
+        },
+        () => out.append("\n"),
+      );
+      code.replaceChildren(out);
+    } catch {
+      // 語法定義載入失敗：這一塊不上色，其餘照常
+    }
+  }
 }
 
 export interface ExportOptions {
@@ -125,6 +176,8 @@ export async function prepareExportBody(
     }
     p.replaceWith(nav);
   }
+
+  await highlightCodeBlocks(root);
 
   if (options.mapImageSrc) {
     for (const img of root.querySelectorAll("img")) {
@@ -178,4 +231,33 @@ export async function stagePrint(body: HTMLElement): Promise<void> {
           ]),
     ),
   );
+}
+
+/**
+ * 把本機圖片換成 data: 網址，匯出的 HTML 才能單獨帶著走。
+ * `toDataUri` 讀不到（檔案不存在、太大、不是圖片）的圖片維持原本的路徑。
+ * 回傳沒有內嵌成功的圖片路徑，讓呼叫端可以告知使用者。
+ */
+export async function embedLocalImages(
+  body: HTMLElement,
+  resolve: (src: string) => string | null,
+  toDataUri: (absolutePath: string) => Promise<string>,
+): Promise<string[]> {
+  const failed: string[] = [];
+  const cache = new Map<string, Promise<string | null>>();
+  for (const img of body.querySelectorAll("img[src]")) {
+    const src = img.getAttribute("src")!;
+    const local = resolve(src);
+    if (!local) continue;
+    // 同一張圖出現多次只讀一次
+    let job = cache.get(local);
+    if (!job) {
+      job = toDataUri(local).catch(() => null);
+      cache.set(local, job);
+    }
+    const uri = await job;
+    if (uri) img.setAttribute("src", uri);
+    else if (!failed.includes(src)) failed.push(src);
+  }
+  return failed;
 }
