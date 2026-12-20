@@ -580,6 +580,36 @@ button[aria-pressed="true"] {
   padding-bottom: 45vh;
 }
 
+/* ---- 自動完成 ---- */
+
+#editor .cm-tooltip {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.15);
+  font: 13px var(--font-ui);
+  overflow: hidden;
+}
+
+#editor .cm-tooltip-autocomplete ul li {
+  padding: 3px 10px;
+}
+
+#editor .cm-tooltip-autocomplete ul li[aria-selected] {
+  background: var(--accent);
+  color: #fff;
+}
+
+#editor .cm-completionDetail {
+  font-style: normal;
+  margin-left: 0.75em;
+}
+
+#editor .cm-completionIcon {
+  display: none;
+}
+
 /* ---- 搜尋面板 ---- */
 
 #editor .cm-panels {
@@ -893,6 +923,14 @@ button[aria-pressed="true"] {
 .ml-table-grid th {
   background: var(--bg-soft);
   font-weight: 600;
+}
+
+.ml-table-grid code {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background: var(--code-bg);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
 }
 
 .ml-table-grid th:focus,

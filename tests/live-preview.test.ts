@@ -1,9 +1,10 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { buildBlockDecorations } from "../src/block-preview";
+import { loadEmoji } from "../src/emoji";
 import { markdownExtensions, syntaxFacet } from "../src/markdown-ext";
 
 import {
@@ -429,6 +430,20 @@ describe("註腳與提示區塊", () => {
       if (iter.value.spec.class) classes.push(iter.value.spec.class);
     }
     expect(classes).toEqual(["ml-quote", "ml-quote"]);
+  });
+});
+
+describe("emoji 短代碼", () => {
+  beforeAll(() => loadEmoji());
+
+  it("換成 emoji，游標碰到時顯示短代碼", () => {
+    expect(summarize("開心 :tada: 一下").widgets).toEqual(["EmojiWidget::tada:"]);
+    expect(summarize("開心 :tad|a: 一下").widgets).toEqual([]);
+  });
+
+  it("不認得的名稱與程式碼裡的維持原樣", () => {
+    expect(summarize("這個 :not_a_real_emoji: 不換").widgets).toEqual([]);
+    expect(summarize("`:tada:` 不換").widgets).toEqual([]);
   });
 });
 

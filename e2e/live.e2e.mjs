@@ -923,6 +923,105 @@ try {
   await page.keyboard.press("Control+z");
   await page.keyboard.press("Control+z");
 
+  // ---- 格式快捷鍵、自動完成、表格儲存格渲染 ----
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("官網");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("https://example.com/k");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("待辦一");
+  await page.keyboard.press("Control+Shift+X");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("待辦二");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  // 測試工具送 Shift 組合鍵時要用大寫字母，才和真實鍵盤送出的事件一樣
+  await page.keyboard.press("Control+Shift+K");
+  await page.keyboard.type("let x = 1;");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("End");
+  await page.keyboard.type("py");
+  await page.waitForSelector(".cm-tooltip-autocomplete");
+  assert.ok(
+    (await page.locator(".cm-tooltip-autocomplete li").allInnerTexts()).includes("python"),
+    "圍欄後面列出語言",
+  );
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("引用我");
+  await page.keyboard.press("Control+Shift+Q");
+  text = await save();
+  assert.ok(text.includes("[官網](https://example.com/k)"), "Ctrl+K 插入連結");
+  assert.ok(text.includes("- [ ] 待辦一\n- [ ] 待辦二"), "Ctrl+Shift+X 任務清單，Enter 接續");
+  assert.ok(text.includes("> 引用我"), "Ctrl+Shift+Q 引用");
+  assert.ok(text.includes("```python\nlet x = 1;\n```"), `Ctrl+Shift+K 程式碼區塊加語言自動完成：${text.slice(-60)}`);
+
+  // emoji：自動完成後換成圖示
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Backspace"); // 離開引用
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("慶祝 :tad");
+  await page.waitForSelector(".cm-tooltip-autocomplete");
+  assert.equal(
+    await page.locator(".cm-tooltip-autocomplete li").first().innerText(),
+    ":tada:🎉",
+  );
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(" 完成");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator(".ml-emoji").innerText(), "🎉", "短代碼換成 emoji");
+  assert.ok((await save()).includes("慶祝 :tada: 完成"), "原始碼仍是短代碼");
+
+  // 表格儲存格：沒有焦點時渲染，進入編輯時顯示原始文字
+  await page.keyboard.type("| 項目 | 說明 |");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("**粗體**與`code`");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("[連結](https://example.com/t) :tada:");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "[連結](https://example.com/t) :tada:");
+  await page.keyboard.press("Escape");
+  const lastTable = page.locator(".ml-table-grid").last();
+  const bodyCell = (c) => lastTable.locator(`[data-row="1"][data-col="${c}"]`);
+  assert.equal(await bodyCell(0).locator("strong").innerText(), "粗體");
+  assert.equal(await bodyCell(0).locator("code").innerText(), "code");
+  assert.equal(await bodyCell(0).innerText(), "粗體與code", "儲存格渲染後不顯示語法標記");
+  assert.equal(await bodyCell(1).locator(".ml-link").innerText(), "連結");
+  assert.ok((await bodyCell(1).innerText()).includes("🎉"));
+  await bodyCell(0).click();
+  assert.equal(await bodyCell(0).innerText(), "**粗體**與`code`", "點進去顯示原始文字");
+  // 含空白與落單反引號的輸入：字要照打的順序出現，游標不能跳
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("hello big world ` and | pipe ");
+  assert.equal(
+    await page.evaluate(() => document.activeElement.textContent),
+    "hello big world ` and | pipe ",
+    "儲存格裡打空白、反引號、| 都不會讓游標亂跳",
+  );
+  assert.ok((await save()).includes("| hello big world ` and \\| pipe |"), "寫回原始碼時 | 會跳脫");
+  await bodyCell(0).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("！");
+  await page.keyboard.press("Tab");
+  assert.equal(await bodyCell(0).innerText(), "粗體與code！", "離開後重新渲染");
+  text = await save();
+  assert.ok(
+    /\| \*\*粗體\*\*與`code`！ +\| \[連結\]\(https:\/\/example\.com\/t\) :tada: \|/.test(text),
+    `儲存格內容寫回原始碼：${text.slice(-200)}`,
+  );
+  await shot("13-table-cells");
+  await page.keyboard.press("Escape");
+
   // ---- 階段 6：草稿、自動儲存 ----
   await clickText("第二段");
   await page.keyboard.press("End");

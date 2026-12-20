@@ -26,6 +26,7 @@
     "@tauri-apps/plugin-opener": "^2.7.3",
     "codemirror": "^6.0.2",
     "dompurify": "^3.5.1",
+    "gemoji": "^8.1.0",
     "katex": "^0.19.1",
     "mermaid": "^13.0.0",
     "turndown": "^7.2.5",

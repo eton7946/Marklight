@@ -21,8 +21,13 @@ const SOURCE = `| 名稱 | 數量 | 備註 |
 | 香蕉 | 12 | |`;
 
 describe("splitRow", () => {
-  it("處理跳脫的 | 與行內程式碼", () => {
-    expect(splitRow("| a \\| b | `x|y` | c |")).toEqual(["a \\| b", "`x|y`", "c"]);
+  it("跳脫的 | 不切開；行內程式碼裡沒跳脫的 | 照樣切開（GFM 規格）", () => {
+    expect(splitRow("| a \\| b | `x\\|y` | c |")).toEqual(["a \\| b", "`x\\|y`", "c"]);
+    expect(splitRow("| `x|y` | c |")).toEqual(["`x", "y`", "c"]);
+  });
+
+  it("落單的反引號不會把後面的儲存格吃掉", () => {
+    expect(splitRow("| 打到一半的` | 第二格 | 第三格 |")).toEqual(["打到一半的`", "第二格", "第三格"]);
   });
 
   it("沒有外側分隔符號也能拆", () => {

@@ -25,6 +25,14 @@ describe("keyFromEvent", () => {
     expect(keyFromEvent(ev("b", "KeyB", "mc"), true)).toBe("Mod-Ctrl-b");
   });
 
+  it("符號鍵以實體按鍵為準，不受 Shift 影響", () => {
+    expect(keyFromEvent(ev("{", "BracketLeft", "cs"), false)).toBe("Mod-Shift-[");
+    expect(keyFromEvent(ev("}", "BracketRight", "cs"), false)).toBe("Mod-Shift-]");
+    expect(keyFromEvent(ev("~", "Backquote", "cs"), false)).toBe("Mod-Shift-`");
+    expect(keyFromEvent(ev("+", "Equal", "cs"), false)).toBe("Mod-Shift-=");
+    expect(keyFromEvent(ev("-", "Minus", "c"), false)).toBe("Mod--");
+  });
+
   it("功能鍵可以單獨使用", () => {
     expect(keyFromEvent(ev("F8", "F8"), false)).toBe("F8");
     expect(keyFromEvent(ev("F8", "F8", "s"), false)).toBe("Shift-F8");
