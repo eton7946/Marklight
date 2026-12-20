@@ -57,6 +57,29 @@ async fn search_directory(
     .map_err(|e| e.to_string())?
 }
 
+/// 跨檔案取代。`dry_run` 為真時只計算會改到多少地方，不寫檔。
+#[tauri::command]
+async fn replace_directory(
+    root: PathBuf,
+    query: String,
+    replacement: String,
+    options: Option<marklight_core::search::SearchOptions>,
+    dry_run: bool,
+) -> Result<marklight_core::search::ReplaceSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        marklight_core::search::replace_directory(
+            &root,
+            &query,
+            &replacement,
+            &options.unwrap_or_default(),
+            dry_run,
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn path_string(result: Result<PathBuf, marklight_core::DocumentError>) -> Result<String, String> {
     result
         .map(|p| p.to_string_lossy().into_owned())
@@ -76,6 +99,12 @@ async fn create_directory(dir: PathBuf, name: String) -> Result<String, String> 
 #[tauri::command]
 async fn rename_path(path: PathBuf, new_name: String) -> Result<String, String> {
     path_string(marklight_core::files::rename(&path, &new_name))
+}
+
+/// 把檔案或資料夾搬進另一個資料夾。
+#[tauri::command]
+async fn move_path(path: PathBuf, dir: PathBuf) -> Result<String, String> {
+    path_string(marklight_core::files::move_into(&path, &dir))
 }
 
 /// 移到資源回收筒，不是直接刪除。
@@ -232,9 +261,11 @@ pub fn run() {
             save_document,
             list_directory,
             search_directory,
+            replace_directory,
             create_file,
             create_directory,
             rename_path,
+            move_path,
             trash_path,
             save_image,
             import_image,

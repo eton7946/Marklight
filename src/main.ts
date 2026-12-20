@@ -624,6 +624,7 @@ const fileTree = new FileTree({
   createFile: backend.createFile,
   createDirectory: backend.createDirectory,
   rename: backend.renamePath,
+  move: backend.movePath,
   trash: backend.trashPath,
   confirmTrash: (entry) => {
     const affectsOpen = doc.path !== null && isWithin(doc.path, entry.path);
@@ -749,7 +750,57 @@ const searchPanel = new SearchPanel({
   getRoot: () => fileTree.rootPath,
   search: backend.searchDirectory,
   onOpen: (path, match) => void openAt(path, match.line, match.column, match.length),
+  onReplaceAll: replaceInFolder,
 });
+
+/**
+ * 跨檔案取代。檔案會直接改寫、沒辦法復原，所以先試算會改到多少地方，問過才動手。
+ */
+async function replaceInFolder(
+  query: string,
+  replacement: string,
+  options: backend.SearchOptions,
+) {
+  const root = fileTree.rootPath;
+  if (root === null) return;
+  // 取代讀的是磁碟上的內容；開著的文件有沒存的修改時，兩邊會對不上
+  // （不管它在不在這個資料夾裡都擋：判斷錯了的代價是改掉使用者沒存的內容）
+  if (doc.path !== null && isDirty()) {
+    await message("目前的文件有尚未儲存的修改。請先儲存，再進行取代。", {
+      title: "全部取代",
+      kind: "info",
+    });
+    return;
+  }
+  try {
+    const preview = await backend.replaceDirectory(root, query, replacement, options, true);
+    if (preview.replacements === 0) {
+      setStatus("找不到可以取代的內容");
+      return;
+    }
+    const to = replacement === "" ? "刪除" : `換成「${replacement}」`;
+    const ok = await ask(
+      `要把 ${preview.files.length} 個檔案裡的 ${preview.replacements} 處「${query}」${to}嗎？\n\n` +
+        "檔案會直接改寫，這個動作無法復原。",
+      { title: "全部取代", kind: "warning", okLabel: "全部取代", cancelLabel: "取消" },
+    );
+    if (!ok) return;
+    const done = await backend.replaceDirectory(root, query, replacement, options, false);
+    // 開著的文件被改到了：重新讀進來（前面確認過它沒有未儲存的修改）
+    if (doc.path !== null && done.files.includes(doc.path) && !isDirty()) {
+      await openPath(doc.path);
+    }
+    setStatus(`已取代 ${done.files.length} 個檔案裡的 ${done.replacements} 處`);
+    if (done.failed.length > 0) {
+      await message(`有 ${done.failed.length} 個檔案無法寫入，維持原狀：\n\n${done.failed.join("\n")}`, {
+        title: "全部取代",
+        kind: "warning",
+      });
+    }
+  } catch (err) {
+    await message(String(err), { title: "無法取代", kind: "error" });
+  }
+}
 
 function focusSearch() {
   els.workspace.classList.remove("hide-sidebar");

@@ -14,6 +14,8 @@ pub enum DocumentError {
     NotUtf8,
     #[error("名稱不能使用：{0}")]
     InvalidName(String),
+    #[error("不能把資料夾搬進它自己裡面")]
+    MoveIntoSelf,
     #[error("已經有同名的項目：{0}")]
     AlreadyExists(String),
     #[error("搜尋的正規表示式有誤：{0}")]
@@ -96,33 +98,43 @@ impl Document {
 
     /// 先寫到同資料夾的暫存檔再改名，寫到一半當機也不會弄壞原檔。
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), DocumentError> {
-        let path = path.as_ref();
-        let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let tmp_name = format!(".{file_name}.marklight-tmp");
-        let tmp = match dir {
-            Some(d) => d.join(&tmp_name),
-            None => tmp_name.into(),
-        };
-
-        let result = (|| {
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(&self.to_bytes())?;
-            f.sync_all()?;
-            if let Ok(meta) = fs::metadata(path) {
-                let _ = fs::set_permissions(&tmp, meta.permissions());
-            }
-            fs::rename(&tmp, path)
-        })();
-
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        Ok(result?)
+        write_atomic(path.as_ref(), &self.to_bytes())
     }
+}
+
+/// 把內容寫進 `path`：先寫到同資料夾的暫存檔再改名，寫到一半當機也不會弄壞原檔。
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DocumentError> {
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp_name = format!(".{file_name}.marklight-tmp");
+    let tmp = match dir {
+        Some(d) => d.join(&tmp_name),
+        None => tmp_name.into(),
+    };
+
+    let result = (|| {
+        // 上次留下的暫存檔先清掉，再以「一定要新建」的方式開啟：
+        // 這個位置如果被放了符號連結，不會順著連結去改寫別的檔案
+        let _ = fs::remove_file(&tmp);
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        if let Ok(meta) = fs::metadata(path) {
+            let _ = fs::set_permissions(&tmp, meta.permissions());
+        }
+        fs::rename(&tmp, path)
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(result?)
 }
 
 #[cfg(test)]
@@ -191,5 +203,28 @@ mod tests {
         .save(&path)
         .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_does_not_write_through_a_planted_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim.txt");
+        fs::write(&victim, "別動我").unwrap();
+        let path = dir.path().join("a.md");
+        fs::write(&path, "舊").unwrap();
+        std::os::unix::fs::symlink(&victim, dir.path().join(".a.md.marklight-tmp")).unwrap();
+
+        let doc = Document {
+            text: "新".into(),
+            ..Default::default()
+        };
+        doc.save(&path).unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "別動我");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "新");
+        assert!(!fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 }

@@ -113,6 +113,26 @@ export interface SearchResults {
   truncated: boolean;
 }
 
+export interface ReplaceSummary {
+  /** 有內容被取代的檔案（完整路徑）。 */
+  files: string[];
+  replacements: number;
+  /** 寫不進去的檔案與原因。 */
+  failed: string[];
+}
+
+/** 跨檔案取代；`dryRun` 為真時只計算會改到多少地方，不寫檔。 */
+export const replaceDirectory = (
+  root: string,
+  query: string,
+  replacement: string,
+  options: SearchOptions,
+  dryRun: boolean,
+) => invoke<ReplaceSummary>("replace_directory", { root, query, replacement, options, dryRun });
+
+/** 把檔案或資料夾搬進另一個資料夾，回傳新的路徑。 */
+export const movePath = (path: string, dir: string) => invoke<string>("move_path", { path, dir });
+
 export const searchDirectory = (root: string, query: string, options: SearchOptions) =>
   invoke<SearchResults>("search_directory", { root, query, options });
 
