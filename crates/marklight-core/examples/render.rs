@@ -13,6 +13,7 @@ fn main() {
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--inline-math" => syntax.inline_math = true,
+            "--math-code" => syntax.math_code = true,
             "--highlight" => syntax.highlight = true,
             "--alerts" => syntax.alerts = true,
             "--subscript" => syntax.subscript = true,

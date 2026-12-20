@@ -11,13 +11,25 @@ describe("mergeSettings", () => {
 
   it("舊版只有部分欄位的設定，缺的補預設值", () => {
     const merged = mergeSettings({ syntax: { inlineMath: true } });
-    expect(merged.syntax).toEqual({ inlineMath: true, highlight: false, alerts: false });
+    expect(merged.syntax).toEqual({
+      inlineMath: true,
+      highlight: false,
+      alerts: false,
+      mathCode: false,
+      mathBrackets: false,
+    });
     expect(merged.theme).toBe("system");
   });
 
   it("讀回完整的設定", () => {
     const saved = {
-      syntax: { inlineMath: true, highlight: true, alerts: true },
+      syntax: {
+        inlineMath: true,
+        highlight: true,
+        alerts: true,
+        mathCode: true,
+        mathBrackets: true,
+      },
       theme: "sepia",
       customCss: "body { color: red }",
       focusMode: true,

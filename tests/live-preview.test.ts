@@ -15,7 +15,14 @@ import {
   linkTargetAt,
 } from "../src/live-preview";
 
-const syntax = markdownExtensions({ inlineMath: true, highlight: true });
+const allSyntax = {
+  inlineMath: true,
+  highlight: true,
+  alerts: true,
+  mathCode: true,
+  mathBrackets: true,
+};
+const syntax = markdownExtensions(allSyntax);
 
 const context = documentContext.of({
   path: "/home/eton/notes/a.md",
@@ -40,7 +47,7 @@ function stateOf(source: string, saved = true, mark = "|"): EditorState {
     selection: EditorSelection.cursor(cursor),
     extensions: [
       markdown({ base: markdownLanguage, extensions: syntax }),
-      syntaxFacet.of({ inlineMath: true, highlight: true, alerts: true }),
+      syntaxFacet.of(allSyntax),
       saved ? context : [],
     ],
   });
@@ -49,6 +56,8 @@ function stateOf(source: string, saved = true, mark = "|"): EditorState {
 }
 
 interface Summary {
+  /** 只有行內樣式（懸掛縮排）的行：行號 → style。 */
+  styles: Record<number, string>;
   hidden: string[];
   widgets: string[];
   marks: Record<string, string[]>;
@@ -57,12 +66,15 @@ interface Summary {
 
 function summarize(source: string, saved = true, mark = "|"): Summary {
   const state = stateOf(source, saved, mark);
-  const result: Summary = { hidden: [], widgets: [], marks: {}, lines: {} };
+  const result: Summary = { styles: {}, hidden: [], widgets: [], marks: {}, lines: {} };
   const iter = buildDecorations(state).iter();
   for (; iter.value; iter.next()) {
     const spec = iter.value.spec as { class?: string; widget?: object };
     const text = state.sliceDoc(iter.from, iter.to);
-    if (iter.from === iter.to && spec.class) {
+    const attrs = (spec as { attributes?: { style?: string } }).attributes;
+    if (iter.from === iter.to && !spec.widget && !spec.class && attrs?.style) {
+      result.styles[state.doc.lineAt(iter.from).number] = attrs.style;
+    } else if (iter.from === iter.to && spec.class) {
       const n = state.doc.lineAt(iter.from).number;
       result.lines[n] = [result.lines[n], spec.class].filter(Boolean).join(" ");
     } else if (spec.widget) {
@@ -205,20 +217,21 @@ describe("區塊", () => {
 
   it("無序清單換成圓點，有序清單保留數字", () => {
     const s = summarize("- 甲\n* 乙\n\n1. 丙");
-    expect(s.widgets).toEqual(["BulletWidget:-", "BulletWidget:*"]);
-    expect(s.marks["ml-list-mark"]).toEqual(["1."]);
+    expect(s.widgets).toEqual(["BulletWidget:- ", "BulletWidget:* "]);
+    expect(s.marks["ml-list-mark ml-list-ordered"]).toEqual(["1. "]);
   });
 
   it("任務清單換成核取方塊", () => {
     const s = summarize("- [ ] 待辦\n- [x] 完成");
-    expect(s.widgets).toEqual(["CheckboxWidget:[ ]", "CheckboxWidget:[x]"]);
+    expect(s.widgets).toEqual(["CheckboxWidget:[ ] ", "CheckboxWidget:[x] "]);
     expect(s.hidden).toEqual(["- ", "- "]);
     expect(s.lines[2]).toBe("ml-task-line ml-task-done");
   });
 
   it("任務清單：游標所在行顯示原始語法", () => {
     const s = summarize("- [ ] 待|辦\n- [x] 完成");
-    expect(s.widgets).toEqual(["CheckboxWidget:[x]"]);
+    expect(s.widgets).toEqual(["CheckboxWidget:[x] "]);
+    expect(s.marks["ml-list-mark ml-list-bullet"]).toEqual(["- "]);
   });
 
   it("分隔線", () => {
@@ -248,6 +261,25 @@ describe("區塊", () => {
   it("巢狀清單的縮排空白套上固定寬度", () => {
     const s = summarize("- 甲\n  - 乙\n    - 丙\n  接續文字\n\n1. 丁\n   1. 戊");
     expect(s.marks["ml-indent"]).toEqual(["  ", "    ", "  ", "   "]);
+  });
+
+  it("懸掛縮排：換行後對齊標記後面的文字", () => {
+    const hang = (rem: number, em: number) =>
+      `padding-left: calc(${rem}rem + ${em}em); text-indent: calc(-1 * (${rem}rem + ${em}em));`;
+    const s = summarize("- 甲\n  - 乙\n  接續文字\n\n1. 丙\n   接續\n- [ ] 丁\n\n段落");
+    expect(s.styles).toEqual({
+      1: hang(0, 1.5),
+      2: hang(1.5, 1.5),
+      3: hang(1.5, 0),
+      5: hang(0, 2.25),
+      6: hang(2.25, 0),
+      7: hang(0, 1.5),
+    });
+  });
+
+  it("引用裡的清單、清單裡的程式碼區塊不加懸掛縮排", () => {
+    expect(summarize("> - 甲\n> - 乙\n\n後").styles).toEqual({});
+    expect(summarize("- 甲\n\n  ```\n  code\n  ```\n").styles).toEqual({ 1: expect.any(String) });
   });
 
   it("清單裡程式碼區塊的縮排不動", () => {
@@ -330,6 +362,36 @@ describe("公式、螢光標記、表格", () => {
     // 換成圖的時候，行內規則不再處理這個區塊
     expect(summarize(src + "\n\n後").lines).toEqual({});
     expect(summarize("```mermaid\ngraph TD|\n```").lines[1]).toBe("ml-codeblock ml-fence");
+  });
+
+  it("```math 區塊與 \\[…\\] 區塊都換成公式元件", () => {
+    const fenced = "```math\nx^2\n```";
+    expect(blocks(fenced + "\n\n後")).toEqual(["MathBlockWidget:" + fenced]);
+    expect(summarize(fenced + "\n\n後").lines).toEqual({});
+    expect(blocks("```math\nx^¦2\n```")).toEqual(["MathBlockWidget(預覽):"]);
+
+    const bracket = "\\[\nx^2\n\\]";
+    expect(blocks(bracket + "\n\n後")).toEqual(["MathBlockWidget:" + bracket]);
+  });
+
+  it("各種寫法取出的 TeX 內容一致", () => {
+    const tex = (source: string) => {
+      const state = stateOf(source + "\n\n後", true, "¦");
+      const widget = buildBlockDecorations(state).iter().value!.spec.widget as { tex: string };
+      return widget.tex;
+    };
+    expect(tex("$$\na + b\n$$")).toBe("a + b");
+    expect(tex("$$ a + b $$")).toBe("a + b");
+    expect(tex("\\[\na + b\n\\]")).toBe("a + b");
+    expect(tex("```math\na + b\n```")).toBe("a + b");
+  });
+
+  it("行內的各種公式寫法", () => {
+    expect(summarize("一 $`a`$ 二 \\(b\\) 三 $c$ 四").widgets).toEqual([
+      "InlineMathWidget:$`a`$",
+      "InlineMathWidget:\\(b\\)",
+      "InlineMathWidget:$c$",
+    ]);
   });
 
   it("其他語言的程式碼區塊不受影響", () => {

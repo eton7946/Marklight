@@ -14,6 +14,7 @@ import {
 
 import { cachedDiagram, renderDiagram } from "./diagram";
 import { type DocumentContext, documentContext } from "./live-preview";
+import { syntaxFacet } from "./markdown-ext";
 import { renderMath, texOf } from "./math";
 import { classifyLink, resolveLocalPath } from "./paths";
 import { sanitizeHtml } from "./sanitize";
@@ -21,7 +22,8 @@ import { TableWidget } from "./table-widget";
 
 class MathBlockWidget extends WidgetType {
   constructor(
-    readonly source: string,
+    /** TeX 內容，不含分隔符號。 */
+    readonly tex: string,
     /** 編輯中的預覽：顯示在原始碼下方，點了不移動游標。 */
     readonly preview: boolean,
   ) {
@@ -29,13 +31,13 @@ class MathBlockWidget extends WidgetType {
   }
 
   eq(other: MathBlockWidget) {
-    return other.source === this.source && other.preview === this.preview;
+    return other.tex === this.tex && other.preview === this.preview;
   }
 
   toDOM(view: EditorView) {
     const el = document.createElement("div");
     el.className = this.preview ? "ml-math-block ml-math-preview" : "ml-math-block";
-    const { tex } = texOf(this.source);
+    const { tex } = this;
     if (tex === "") {
       el.classList.add("ml-math-empty");
       el.textContent = "（空的公式）";
@@ -48,9 +50,10 @@ class MathBlockWidget extends WidgetType {
         event.preventDefault();
         const from = view.posAtDOM(el);
         const line = view.state.doc.lineAt(from);
-        // 游標放到第一行內容上（多行寫法是 $$ 的下一行）
+        // 游標放到第一行內容上（多行寫法是開頭標記的下一行）
         const target =
-          line.text.trim() === "$$" && line.number < view.state.doc.lines
+          /^\s*(\$\$|\\\[|`{3,}\s*math|~{3,}\s*math)\s*$/i.test(line.text) &&
+          line.number < view.state.doc.lines
             ? view.state.doc.line(line.number + 1).to
             : line.to;
         view.focus();
@@ -272,15 +275,20 @@ class TocWidget extends WidgetType {
   }
 }
 
-/** 圍欄程式碼區塊若標成 mermaid，回傳圖表原始碼；否則回傳 null。 */
-export function mermaidSource(
-  state: EditorState,
-  node: { from: number; to: number; getChild(name: string): { from: number; to: number } | null },
-): string | null {
+type FenceNode = {
+  from: number;
+  to: number;
+  getChild(name: string): { from: number; to: number } | null;
+};
+
+/** 圍欄程式碼區塊標示的語言（小寫）；沒有標示時回傳空字串。 */
+export function fenceLanguage(state: EditorState, node: FenceNode): string {
   const info = node.getChild("CodeInfo");
-  if (!info || state.sliceDoc(info.from, info.to).trim().toLowerCase() !== "mermaid") {
-    return null;
-  }
+  return info ? state.sliceDoc(info.from, info.to).trim().toLowerCase() : "";
+}
+
+/** 圍欄程式碼區塊的內容（不含前後的圍欄行）。 */
+export function fenceBody(state: EditorState, node: FenceNode): string {
   const first = state.doc.lineAt(node.from);
   const last = state.doc.lineAt(node.to);
   const closed = last.number > first.number && /^\s*(`{3,}|~{3,})\s*$/.test(last.text);
@@ -310,6 +318,7 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
   const headings: TocEntry[] = [];
 
   /** 游標在區塊內：原始碼照常顯示，下方附預覽；否則整塊換成元件。 */
+  const syntax = state.facet(syntaxFacet);
   const sourceOrWidget = (
     nodeFrom: number,
     nodeTo: number,
@@ -349,8 +358,8 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
         return false;
       }
       if (name === "BlockMath") {
-        const source = state.sliceDoc(from, to);
-        sourceOrWidget(from, to, "ml-math-source", (p) => new MathBlockWidget(source, p));
+        const { tex } = texOf(state.sliceDoc(from, to));
+        sourceOrWidget(from, to, "ml-math-source", (p) => new MathBlockWidget(tex, p));
         return false;
       }
       if (name === "HTMLBlock") {
@@ -365,9 +374,13 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
         return false;
       }
       if (name === "FencedCode") {
-        const code = mermaidSource(state, ref.node);
-        if (code !== null) {
+        const language = fenceLanguage(state, ref.node);
+        if (language === "mermaid") {
+          const code = fenceBody(state, ref.node);
           sourceOrWidget(from, to, null, (p) => new DiagramWidget(code, p));
+        } else if (language === "math" && syntax.mathCode) {
+          const tex = fenceBody(state, ref.node).trim();
+          sourceOrWidget(from, to, null, (p) => new MathBlockWidget(tex, p));
         }
         return false;
       }
@@ -410,7 +423,8 @@ export const blockPreview = StateField.define<DecorationSet>({
       tr.docChanged ||
       tr.selection ||
       syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
-      tr.state.facet(documentContext) !== tr.startState.facet(documentContext)
+      tr.state.facet(documentContext) !== tr.startState.facet(documentContext) ||
+      tr.state.facet(syntaxFacet) !== tr.startState.facet(syntaxFacet)
     ) {
       return buildBlockDecorations(tr.state);
     }

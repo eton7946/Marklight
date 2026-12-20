@@ -36,6 +36,7 @@ export interface SyntaxOptions {
   inlineMath?: boolean;
   highlight?: boolean;
   alerts?: boolean;
+  mathCode?: boolean;
 }
 
 /** `preview` 為 false 時核心不產生 HTML，只回大綱與字數。 */

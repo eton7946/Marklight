@@ -161,6 +161,108 @@ export const inlineMath: MarkdownConfig = {
   ],
 };
 
+/**
+ * GitLab / GitHub 風格的行內公式：`` $`x^2`$ ``。
+ * （同一個設定也讓 ```` ```math ```` 區塊顯示成公式，那部分不需要改解析規則。）
+ */
+export const codeMath: MarkdownConfig = {
+  defineNodes: [
+    { name: "InlineMath" },
+    { name: "InlineMathMark", style: t.processingInstruction },
+  ],
+  parseInline: [
+    {
+      name: "CodeMath",
+      before: "InlineCode",
+      parse(cx, next, pos) {
+        if (next !== DOLLAR || cx.char(pos + 1) !== 96 /* ` */) return -1;
+        const start = pos + 2;
+        for (let i = start; i < cx.end - 1; i++) {
+          if (cx.char(i) === 96 && cx.char(i + 1) === DOLLAR) {
+            if (i === start) return -1;
+            return cx.addElement(
+              cx.elt("InlineMath", pos, i + 2, [
+                cx.elt("InlineMathMark", pos, start),
+                cx.elt("InlineMathMark", i, i + 2),
+              ]),
+            );
+          }
+        }
+        return -1;
+      },
+    },
+  ],
+};
+
+/**
+ * LaTeX 風格的分隔符號：行內 `\(…\)`、獨立顯示 `\[…\]`。
+ * `\[` 與 `\]` 各自獨佔一行時是區塊公式，其餘情況是段落裡的行內元素。
+ * 要排在跳脫規則之前，否則 `\(` 會先被當成跳脫的括號。
+ */
+export const bracketMath: MarkdownConfig = {
+  defineNodes: [
+    { name: "InlineMath" },
+    { name: "InlineMathMark", style: t.processingInstruction },
+    { name: "BlockMath", block: true },
+    { name: "BlockMathMark", style: t.processingInstruction },
+  ],
+  parseBlock: [
+    {
+      name: "BracketBlockMath",
+      before: "FencedCode",
+      endLeaf: (_cx, line) => /^\\\[\s*$/.test(line.text.slice(line.pos)),
+      parse(cx, line) {
+        if (line.next !== BACKSLASH || !/^\\\[\s*$/.test(line.text.slice(line.pos))) {
+          return false;
+        }
+        const from = cx.lineStart + line.pos;
+        const marks = [cx.elt("BlockMathMark", from, from + 2)];
+        let to = cx.lineStart + line.text.length;
+        const stillInside = () =>
+          (line as unknown as { depth: number }).depth >= cx.depth;
+        while (cx.nextLine() && stillInside()) {
+          to = cx.lineStart + line.text.length;
+          if (/^\\\]\s*$/.test(line.text.slice(line.pos))) {
+            const closeFrom = cx.lineStart + line.pos;
+            marks.push(cx.elt("BlockMathMark", closeFrom, closeFrom + 2));
+            cx.nextLine();
+            break;
+          }
+        }
+        cx.addElement(cx.elt("BlockMath", from, to, marks));
+        return true;
+      },
+    },
+  ],
+  parseInline: [
+    {
+      name: "BracketMath",
+      before: "Escape",
+      parse(cx, next, pos) {
+        if (next !== BACKSLASH) return -1;
+        const open = cx.char(pos + 1);
+        const close = open === 40 /* ( */ ? 41 : open === BRACKET_OPEN ? 93 : -1;
+        if (close < 0) return -1;
+        for (let i = pos + 2; i < cx.end - 1; i++) {
+          if (cx.char(i) !== BACKSLASH) continue;
+          if (cx.char(i + 1) === close) {
+            if (cx.slice(pos + 2, i).trim() === "") return -1;
+            return cx.addElement(
+              cx.elt("InlineMath", pos, i + 2, [
+                cx.elt("InlineMathMark", pos, pos + 2),
+                cx.elt("InlineMathMark", i, i + 2),
+              ]),
+            );
+          }
+          // 公式裡的 \\、\alpha 等：跳過反斜線後面那個字元
+          i++;
+        }
+        return -1;
+      },
+    },
+  ],
+};
+
 const HighlightDelim = { resolve: "Highlight", mark: "HighlightMark" };
 
 /** 螢光標記 `==文字==`。 */
@@ -229,19 +331,33 @@ export interface SyntaxSettings {
   highlight: boolean;
   /** GitHub 風格的提示區塊：`> [!NOTE]` */
   alerts: boolean;
+  /** GitLab / GitHub 風格的公式：```` ```math ```` 區塊與 `` $`x`$ `` */
+  mathCode: boolean;
+  /** LaTeX 風格的分隔符號：`\(…\)` 與 `\[…\]` */
+  mathBrackets: boolean;
 }
 
 /** 讓裝飾規則讀得到目前的語法設定（提示區塊是樣式層的判斷，不在解析器裡）。 */
 export const syntaxFacet = Facet.define<SyntaxSettings, SyntaxSettings>({
   combine: (values) =>
-    values[0] ?? { inlineMath: false, highlight: false, alerts: false },
+    values[0] ?? {
+      inlineMath: false,
+      highlight: false,
+      alerts: false,
+      mathCode: false,
+      mathBrackets: false,
+    },
 });
 
-export function markdownExtensions(settings: Pick<SyntaxSettings, "inlineMath" | "highlight">): MarkdownConfig[] {
+export function markdownExtensions(
+  settings: Partial<Omit<SyntaxSettings, "alerts">>,
+): MarkdownConfig[] {
   return [
     frontMatter,
     blockMath,
     footnote,
+    ...(settings.mathBrackets ? [bracketMath] : []),
+    ...(settings.mathCode ? [codeMath] : []),
     ...(settings.inlineMath ? [inlineMath] : []),
     ...(settings.highlight ? [highlight] : []),
   ];

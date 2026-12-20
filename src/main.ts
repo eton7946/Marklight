@@ -29,7 +29,7 @@ import {
   resolveLocalPath,
 } from "./paths";
 import type { DocumentContext } from "./live-preview";
-import { renderMath } from "./math";
+import { renderMath, replaceMathElements } from "./math";
 import { addRecent, describeRecent, removeRecent } from "./recent";
 import { type Theme, loadSettings, saveSettings } from "./settings";
 import { insertTable } from "./table-widget";
@@ -314,12 +314,7 @@ async function refreshAnalysis() {
     el.removeAttribute("id");
     el.removeAttribute("name");
   }
-  for (const el of holder.content.querySelectorAll<HTMLElement>("[data-math-style]")) {
-    el.innerHTML = renderMath(
-      (el.textContent ?? "").trim(),
-      el.dataset.mathStyle === "display",
-    );
-  }
+  replaceMathElements(holder.content, renderMath);
   els.preview.replaceChildren(holder.content);
   renderOutline(result.outline);
   const { words, characters, lines } = result.wordCount;

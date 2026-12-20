@@ -91,6 +91,21 @@ const modeExtensions: Record<EditorMode, Extension> = {
   ],
 };
 
+/**
+ * 反斜線後面的 ( 與 [ 不自動補上另一半：`\(` 是跳脫字元或公式的開頭，
+ * 補成 `\()` 之後使用者再打 `\)` 就會多出一個括號。
+ */
+const noPairAfterBackslash = EditorView.inputHandler.of((view, from, to, text) => {
+  if ((text !== "(" && text !== "[") || from !== to) return false;
+  if (view.state.sliceDoc(from - 1, from) !== "\\") return false;
+  view.dispatch({
+    changes: { from, insert: text },
+    selection: { anchor: from + 1 },
+    userEvent: "input.type",
+  });
+  return true;
+});
+
 const modeCompartment = new Compartment();
 const contextCompartment = new Compartment();
 const languageCompartment = new Compartment();
@@ -143,6 +158,7 @@ export function createEditorState(options: EditorOptions): EditorState {
       EditorState.allowMultipleSelections.of(true),
       indentOnInput(),
       bracketMatching(),
+      noPairAfterBackslash,
       closeBrackets(),
       autocompletion(),
       highlightSelectionMatches(),

@@ -32,7 +32,9 @@ await page.addInitScript(({ text, coreHtml }) => {
   if (!localStorage.getItem("marklight.settings")) {
     localStorage.setItem(
       "marklight.settings",
-      JSON.stringify({ syntax: { inlineMath: true, highlight: true, alerts: true } }),
+      JSON.stringify({
+        syntax: { inlineMath: true, highlight: true, alerts: true, mathCode: true, mathBrackets: true },
+      }),
     );
   }
   const dot =
@@ -555,7 +557,7 @@ try {
   assert.equal(await opacityOf("第二段"), "1");
   assert.equal(await opacityOf("第三段"), "0.3", "其他段落淡化");
   await clickText("甲");
-  assert.deepEqual(await page.locator(".ml-focused").allInnerTexts(), ["- 甲", "• 乙"], "整個清單一起");
+  assert.deepEqual(await page.locator(".ml-focused").allInnerTexts(), ["- 甲", "•乙"], "整個清單一起");
   assert.equal(
     await page.locator('[data-action="toggleFocus"]').getAttribute("aria-pressed"),
     "true",
@@ -1021,6 +1023,94 @@ try {
   );
   await shot("13-table-cells");
   await page.keyboard.press("Escape");
+
+  // ---- 清單換行對齊、公式的其他寫法 ----
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("- " + "這是一個很長的清單項目，用來確認換行之後會不會對齊。".repeat(4));
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("巢狀的項目也要夠長才會換行，所以多寫一點字進來湊長度。".repeat(4));
+  // 離開清單：新的一行會自動帶出標記，把它清掉再空一行
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("1. " + "有序清單的項目同樣要換行，數字後面的文字要對齊。".repeat(4));
+  const leaveList = async () => {
+    // 新的一行會自動帶出清單標記，把它清掉再空一行
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Shift+End");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+  };
+  await leaveList();
+  /** 一行文字各個視覺行的左邊界（第一個是標記後面的文字起點）。 */
+  const textLefts = (snippet) =>
+    page.locator(".cm-line", { hasText: snippet }).last().evaluate((line) => {
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      let node;
+      let longest = null;
+      while ((node = walker.nextNode())) {
+        if (!longest || node.textContent.length > longest.textContent.length) longest = node;
+      }
+      const range = document.createRange();
+      range.selectNodeContents(longest);
+      const tops = new Map();
+      for (const rect of range.getClientRects()) {
+        const key = Math.round(rect.top);
+        tops.set(key, Math.min(tops.get(key) ?? Infinity, rect.left));
+      }
+      return [...tops.values()].map((x) => Math.round(x));
+    });
+  for (const [snippet, label] of [
+    ["這是一個很長的清單項目", "無序清單"],
+    ["巢狀的項目也要夠長", "巢狀清單"],
+    ["有序清單的項目同樣要換行", "有序清單"],
+  ]) {
+    const lefts = await textLefts(snippet);
+    assert.ok(lefts.length >= 2, `${label}的項目有換行（${lefts.length} 行）`);
+    assert.ok(
+      lefts.every((x) => Math.abs(x - lefts[0]) <= 1),
+      `${label}換行後對齊標記後面的文字：${lefts}`,
+    );
+  }
+  const nestedLeft = (await textLefts("巢狀的項目也要夠長"))[0];
+  const outerLeft = (await textLefts("這是一個很長的清單項目"))[0];
+  assert.ok(nestedLeft - outerLeft >= 20, "巢狀項目比外層縮進去");
+  await shot("14-list-hanging-indent");
+
+  const mathBefore = await page.locator(".ml-math .katex").count();
+  await page.keyboard.type("括號寫法 \\(a^2 + b^2\\) 與反引號寫法 $`c^2`$ 結束");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("```math");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("\\sum_{i=1}^n i");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("```");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("\\[");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("\\int_0^1 x\\,dx");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("\\]");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("公式之後");
+  assert.equal((await page.locator(".ml-math .katex").count()) - mathBefore, 2, "兩種行內寫法都排版");
+  assert.equal(await page.locator(".ml-math-block .katex").count(), 2, "```math 與 \\[ 區塊都排版");
+  assert.equal(await page.locator(".katex-error").count(), 0);
+  text = await save();
+  // 這幾個區塊是接在清單項目底下打的，所以帶著縮排；排版照樣要正確
+  assert.ok(
+    /```math\n *\\sum_\{i=1\}\^n i\n *```/.test(text) && /\\\[\n *\\int_0\^1 x\\,dx\n *\\\]/.test(text),
+    `公式原始碼：${JSON.stringify(text.slice(-130))}`,
+  );
 
   // ---- 階段 6：草稿、自動儲存 ----
   await clickText("第二段");
