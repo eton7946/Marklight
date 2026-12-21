@@ -35,7 +35,9 @@ export interface Settings {
   keys: Record<string, string>;
 }
 
-const KEY = "marklight.settings";
+/** 偏好設定在 localStorage 裡的名稱。 */
+export const SETTINGS_KEY = "marklight.settings";
+const KEY = SETTINGS_KEY;
 
 /** 預設值對照 Typora：行內公式、螢光標記、提示區塊預設關閉。 */
 export const defaultSettings = (): Settings => ({

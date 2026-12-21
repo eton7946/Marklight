@@ -47,7 +47,7 @@ import { type DocumentContext, linkTargetAt } from "./live-preview";
 import { renderMath, replaceMathElements } from "./math";
 import { addRecent, describeRecent, removeRecent } from "./recent";
 import { clampTocDepth } from "./editor-options";
-import { loadSettings, saveSettings } from "./settings";
+import { SETTINGS_KEY, loadSettings, saveSettings } from "./settings";
 import {
   cacheTheme,
   cachedTheme,
@@ -163,6 +163,7 @@ function appCommands(): AppCommand[] {
   const act = (fn: () => unknown) => () => (void fn(), true);
   return [
     { id: "new", label: "新增文件", defaultKey: "Mod-n", run: act(newFile) },
+    { id: "newWindow", label: "新增視窗", defaultKey: "Mod-Shift-n", run: act(() => openNewWindow()) },
     { id: "open", label: "開啟檔案", defaultKey: "Mod-o", run: act(openFile) },
     { id: "openFolder", label: "開啟資料夾", defaultKey: "Mod-Shift-o", run: act(openFolder) },
     { id: "save", label: "儲存", defaultKey: "Mod-s", run: act(saveFile) },
@@ -249,10 +250,36 @@ function fileName(path: string | null): string {
   return path ? path.split(/[\\/]/).pop()! : "未命名";
 }
 
+/** 上次回報給後端的文件路徑；undefined 代表還沒回報過。 */
+let reportedPath: string | null | undefined;
+
 function updateTitle() {
   const title = `${isDirty() ? "● " : ""}${fileName(doc.path)} — Marklight`;
   document.title = title;
   void appWindow.setTitle(title);
+  // 讓其他視窗知道這份文件已經開在這裡
+  if (doc.path !== reportedPath) {
+    reportedPath = doc.path;
+    void backend.setWindowDocument(doc.path).catch(() => {});
+  }
+}
+
+/** 開一個新視窗；`path` 是要在裡面開啟的文件，沒給就是空白文件。 */
+async function openNewWindow(path: string | null = null) {
+  try {
+    await backend.newWindow(path);
+  } catch (err) {
+    await message(String(err), { title: "無法開啟新視窗", kind: "error" });
+  }
+}
+
+/** 這份文件如果已經開在別的視窗，就切過去（回傳 true），不在這裡再開一次。 */
+async function switchToWindowShowing(path: string): Promise<boolean> {
+  try {
+    return await backend.focusDocument(path);
+  } catch {
+    return false;
+  }
 }
 
 function setStatus(text: string) {
@@ -453,6 +480,8 @@ async function newFile() {
 }
 
 async function openPath(path: string) {
+  // 同一份文件開在兩個視窗，兩邊各改各的會互相蓋掉
+  if (path !== doc.path && (await switchToWindowShowing(path))) return;
   try {
     const opened = await backend.openDocument(path);
     await dropDraft();
@@ -470,6 +499,8 @@ async function openPath(path: string) {
 /** 開啟另一份文件；目前文件有未儲存的修改時先詢問。 */
 async function openWithConfirm(path: string) {
   if (path === doc.path && !isDirty()) return;
+  // 先看是不是開在別的視窗：是的話切過去就好，不必問要不要放棄這裡的修改
+  if (path !== doc.path && (await switchToWindowShowing(path))) return;
   if (await confirmDiscard()) await openPath(path);
 }
 
@@ -683,6 +714,7 @@ const fileTree = new FileTree({
   createFile: backend.createFile,
   createDirectory: backend.createDirectory,
   rename: backend.renamePath,
+  openInNewWindow: (path) => void openNewWindow(path),
   move: backend.movePath,
   trash: backend.trashPath,
   confirmTrash: (entry) => {
@@ -1226,6 +1258,21 @@ settingsDialog.addEventListener("change", (event) => {
 
 settingsDialog.addEventListener("close", () => view.focus());
 
+// 別的視窗改了偏好設定（或最近開啟的清單）：這個視窗跟著更新。
+// 不這樣做的話，這裡下次存設定時會用舊的內容把那邊的修改蓋掉。
+window.addEventListener("storage", (event) => {
+  if (event.key !== SETTINGS_KEY) return;
+  const incoming = loadSettings();
+  // 這幾項是各個視窗自己的狀態，不跟著別的視窗變
+  const { folder, focusMode, typewriterMode, zoom } = settings;
+  Object.assign(settings, incoming, { folder, focusMode, typewriterMode, zoom });
+  void loadTheme();
+  setSyntaxSettings(view, settings.syntax);
+  setViewModes(view, viewModes());
+  setKeys(view, keyBindings());
+  void refreshAnalysis();
+});
+
 // ---- 事件繫結 ------------------------------------------------------------
 
 // ---- 選單列與右鍵選單 ----------------------------------------------------
@@ -1321,7 +1368,7 @@ const menuBar = createMenuBar(
     {
       label: "檔案",
       items: () => [
-        ...commandItems(["new", "open", "openFolder", "-", "save", "saveAs", "-", "exportHtml", "exportPdf", "exportImage"]),
+        ...commandItems(["new", "newWindow", "open", "openFolder", "-", "save", "saveAs", "-", "exportHtml", "exportPdf", "exportImage"]),
         { heading: true, label: "匯出為其他格式（需要 Pandoc）" },
         ...commandItems([...PANDOC_FORMATS.map((f) => `export-${f.format}`), "-"]),
         { id: "settings", label: "偏好設定…", run: openSettings },
@@ -1469,6 +1516,8 @@ void (async () => {
   } else {
     showTab("files");
   }
+  // 上次沒有正常關閉的其他視窗：重新開起來，各自詢問要不要復原
+  if (appWindow.label === "main") void backend.recoverWindows().catch(() => {});
   const recovered = await offerRecovery();
   const path = await backend.startupFile();
   // 有復原草稿時以草稿為準，不讓啟動時帶入的檔案蓋掉它
