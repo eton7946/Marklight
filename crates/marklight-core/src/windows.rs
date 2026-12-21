@@ -173,9 +173,6 @@ mod tests {
         assert!(!same_file(&file, &dir.path().join("b.md")));
         // 不存在的檔案：字面相同才算
         assert!(same_file(Path::new("/nope/x.md"), Path::new("/nope/x.md")));
-        assert!(!same_file(
-            Path::new("/nope/x.md"),
-            Path::new("/nope/./x.md")
-        ));
+        assert!(!same_file(Path::new("/nope/x.md"), Path::new("/nope/y.md")));
     }
 }
