@@ -96,6 +96,10 @@ await page.addInitScript(({ text, coreHtml }) => {
   window.__zooms = [];
   window.__searches = [];
   window.__trashed = [];
+  window.__newWindows = [];
+  window.__windowDocs = [];
+  window.__openElsewhere = null;
+  window.__recoverCalls = 0;
   window.__themes = [];
   window.__binary = null;
   window.__replaces = [];
@@ -116,6 +120,17 @@ await page.addInitScript(({ text, coreHtml }) => {
     unregisterCallback: () => {},
     invoke: async (cmd, args, options) => {
       switch (cmd) {
+        case "new_window":
+          window.__newWindows.push(args.path);
+          return null;
+        case "set_window_document":
+          window.__windowDocs.push(args.path);
+          return null;
+        case "focus_document":
+          return args.path === window.__openElsewhere;
+        case "recover_windows":
+          window.__recoverCalls++;
+          return 0;
         case "startup_file":
           return "/tmp/sample.md";
         case "open_document":
@@ -909,6 +924,7 @@ try {
   assert.deepEqual(await page.locator(".context-menu button").allInnerTexts(), [
     "新增文件",
     "新增資料夾",
+    "在新視窗開啟",
     "重新命名",
     "移到資源回收筒",
     "重新整理",
@@ -1593,6 +1609,58 @@ try {
   assert.equal(await page.locator("#status-message").innerText(), "已複製 HTML 原始碼");
   await page.keyboard.press("Control+z");
   await page.evaluate(() => (window.__saveAnswer = undefined));
+
+  // ---- 多視窗 ----
+  await page.locator(".tree-file", { hasText: "other.md" }).click();
+  await page.waitForFunction(() => document.title.startsWith("other.md"));
+  assert.equal(await page.evaluate(() => window.__windowDocs.at(-1)), "/notes/other.md", "回報這個視窗開著的文件");
+  // 選單與快捷鍵：開空白的新視窗
+  await runMenu("檔案", "newWindow");
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+Shift+N");
+  await page.waitForFunction(() => window.__newWindows.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.__newWindows), [null, null]);
+  // 檔案樹右鍵：在新視窗開啟；資料夾沒有這一項
+  await page.locator(".tree-file", { hasText: "sample.md" }).click({ button: "right" });
+  await page.locator(".context-menu button", { hasText: "在新視窗開啟" }).click();
+  await page.waitForFunction(() => window.__newWindows.length === 3);
+  assert.equal(await page.evaluate(() => window.__newWindows[2]), "/notes/sample.md");
+  assert.ok((await page.title()).startsWith("other.md"), "這個視窗的文件不變");
+  await page.locator(".tree-dir", { hasText: /^子資料夾$/ }).click({ button: "right" });
+  assert.equal(await page.locator(".context-menu button", { hasText: "在新視窗開啟" }).count(), 0);
+  await page.keyboard.press("Escape");
+  // 已經開在別的視窗的文件：切過去，這裡不重複開，也不問要不要放棄修改
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("z");
+  await page.evaluate(() => {
+    window.__openElsewhere = "/notes/sample.md";
+    window.__opens.length = 0;
+    window.__messages.length = 0;
+  });
+  await page.locator(".tree-file", { hasText: "sample.md" }).click();
+  await page.waitForTimeout(150);
+  assert.deepEqual(await page.evaluate(() => [window.__opens.length, window.__messages.length]), [0, 0]);
+  assert.ok((await page.title()).startsWith("● other.md"), "這個視窗維持原狀，沒存的修改還在");
+  await page.evaluate(() => (window.__openElsewhere = null));
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Control+s");
+  // 別的視窗改了偏好設定：這個視窗跟著套用
+  assert.equal(await page.locator(".cm-line[data-code-line]").count(), 0);
+  await page.evaluate(() => {
+    const key = "marklight.settings";
+    const next = { ...JSON.parse(localStorage.getItem(key)), codeLineNumbers: true };
+    localStorage.setItem(key, JSON.stringify(next));
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: JSON.stringify(next) }));
+  });
+  await page.locator(".tree-file", { hasText: "sample.md" }).click();
+  await page.waitForFunction(() => document.title.startsWith("sample.md"));
+  await page.waitForSelector(".cm-line[data-code-line]");
+  await runMenu("檔案", "settings");
+  assert.equal(await page.locator("#setting-line-numbers").isChecked(), true);
+  await page.locator("#setting-line-numbers").uncheck();
+  await page.locator("#settings menu button").click();
+  assert.equal(await page.evaluate(() => window.__recoverCalls), 1, "主視窗啟動時檢查其他視窗留下的草稿");
 
   // ---- 智慧標點、程式碼行號、目錄層級 ----
   await runMenu("檔案", "new");

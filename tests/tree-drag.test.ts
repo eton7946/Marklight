@@ -60,6 +60,7 @@ async function setup() {
     createFile: async () => "",
     createDirectory: async () => "",
     rename: async () => "",
+    openInNewWindow: () => {},
     move,
     trash: async () => {},
     confirmTrash: async () => true,

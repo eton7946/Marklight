@@ -253,23 +253,139 @@ fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
 }
 
 /// 草稿放在應用程式自己的資料夾。
-fn draft_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path().app_data_dir().map_err(|e| e.to_string())
+/// 每個視窗有自己的草稿：主視窗在應用程式資料夾，其他視窗在底下各自的子資料夾。
+fn draft_dir(window: &tauri::WebviewWindow) -> Result<PathBuf, String> {
+    let base = window
+        .app_handle()
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?;
+    marklight_core::drafts::window_dir(base, window.label())
+        .ok_or_else(|| format!("不認得的視窗：{}", window.label()))
 }
 
 #[tauri::command]
-async fn write_draft(app: tauri::AppHandle, draft: Draft) -> Result<(), String> {
-    marklight_core::drafts::write_draft(draft_dir(&app)?, &draft).map_err(|e| e.to_string())
+async fn write_draft(window: tauri::WebviewWindow, draft: Draft) -> Result<(), String> {
+    marklight_core::drafts::write_draft(draft_dir(&window)?, &draft).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn read_draft(app: tauri::AppHandle) -> Result<Option<Draft>, String> {
-    Ok(marklight_core::drafts::read_draft(draft_dir(&app)?))
+async fn read_draft(window: tauri::WebviewWindow) -> Result<Option<Draft>, String> {
+    Ok(marklight_core::drafts::read_draft(draft_dir(&window)?))
 }
 
 #[tauri::command]
-async fn clear_draft(app: tauri::AppHandle) -> Result<(), String> {
-    marklight_core::drafts::clear_draft(draft_dir(&app)?).map_err(|e| e.to_string())
+async fn clear_draft(window: tauri::WebviewWindow) -> Result<(), String> {
+    let dir = draft_dir(&window)?;
+    marklight_core::drafts::clear_draft(&dir).map_err(|e| e.to_string())?;
+    // 其他視窗的草稿資料夾清空後順手拿掉（裡面還有東西時這一步會失敗，沒關係）
+    if window.label() != marklight_core::windows::MAIN {
+        let _ = std::fs::remove_dir(&dir);
+    }
+    Ok(())
+}
+
+// ---- 多視窗 ----
+
+type WindowDocs = std::sync::Mutex<marklight_core::windows::WindowDocs>;
+
+fn lock_docs<'a>(
+    state: &'a tauri::State<'_, WindowDocs>,
+) -> std::sync::MutexGuard<'a, marklight_core::windows::WindowDocs> {
+    // 鎖中毒只代表別的執行緒在持有時出錯；這份對照表仍然可用
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 把某個視窗叫到最前面。
+fn focus_window(app: &tauri::AppHandle, label: &str) -> bool {
+    let Some(window) = app.get_webview_window(label) else {
+        return false;
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    window.set_focus().is_ok()
+}
+
+/// 建立一個和主視窗同樣大小的視窗。
+fn build_window(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
+    tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
+        .title("Marklight")
+        .inner_size(1100.0, 760.0)
+        .min_inner_size(480.0, 320.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// 現有視窗與留有草稿的視窗名稱：新視窗不能和它們撞名。
+fn taken_labels(app: &tauri::AppHandle) -> Vec<String> {
+    let mut labels: Vec<String> = app.webview_windows().into_keys().collect();
+    if let Ok(base) = app.path().app_data_dir() {
+        labels.extend(marklight_core::drafts::orphaned_windows(base));
+    }
+    labels
+}
+
+/// 開一個新視窗。有指定文件而且別的視窗已經開著它，就改成把那個視窗叫到前面。
+#[tauri::command]
+async fn new_window(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WindowDocs>,
+    path: Option<PathBuf>,
+) -> Result<(), String> {
+    let label = {
+        let mut docs = lock_docs(&state);
+        if let Some(path) = &path {
+            if let Some(existing) = docs.window_showing(path, None) {
+                drop(docs);
+                focus_window(&app, &existing);
+                return Ok(());
+            }
+        }
+        let label = docs.next_label(&taken_labels(&app));
+        if let Some(path) = path {
+            docs.set_pending(&label, path);
+        }
+        label
+    };
+    build_window(&app, &label).inspect_err(|_| lock_docs(&state).remove(&label))
+}
+
+/// 視窗回報它現在開著哪份文件（未命名的新文件是 None）。
+#[tauri::command]
+async fn set_window_document(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, WindowDocs>,
+    path: Option<PathBuf>,
+) -> Result<(), String> {
+    lock_docs(&state).set_document(window.label(), path);
+    Ok(())
+}
+
+/// 別的視窗如果已經開著這份文件，把它叫到前面並回傳 true；呼叫的視窗就不必再開一次。
+#[tauri::command]
+async fn focus_document(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, WindowDocs>,
+    path: PathBuf,
+) -> Result<bool, String> {
+    let existing = lock_docs(&state).window_showing(&path, Some(window.label()));
+    Ok(existing.is_some_and(|label| focus_window(window.app_handle(), &label)))
+}
+
+/// 上次沒有正常關閉、留有草稿的其他視窗：重新開起來，讓它們各自詢問要不要復原。
+/// 由主視窗在啟動時呼叫，回傳重新開啟的視窗數。
+#[tauri::command]
+async fn recover_windows(app: tauri::AppHandle) -> Result<usize, String> {
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let open = app.webview_windows();
+    let mut reopened = 0;
+    for label in marklight_core::drafts::orphaned_windows(base) {
+        if !open.contains_key(&label) && build_window(&app, &label).is_ok() {
+            reopened += 1;
+        }
+    }
+    Ok(reopened)
 }
 
 /// 一次回傳預覽 HTML、大綱與字數，減少介面與核心之間的往返。
@@ -290,12 +406,20 @@ async fn analyze(text: String, syntax: Option<SyntaxOptions>, preview: Option<bo
 
 /// 啟動時由命令列帶入的檔案路徑（例如在檔案總管對 .md 選「開啟檔案」）。
 #[tauri::command]
-fn startup_file() -> Option<String> {
-    std::env::args_os()
-        .skip(1)
-        .map(PathBuf::from)
-        .find(|p| p.is_file())
-        .map(|p| p.to_string_lossy().into_owned())
+async fn startup_file(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, WindowDocs>,
+) -> Result<Option<String>, String> {
+    // 其他視窗：開它的時候指定的文件
+    let path = if window.label() != marklight_core::windows::MAIN {
+        lock_docs(&state).take_pending(window.label())
+    } else {
+        std::env::args_os()
+            .skip(1)
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+    };
+    Ok(path.map(|p| p.to_string_lossy().into_owned()))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -303,6 +427,13 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(WindowDocs::default())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                let state = window.state::<WindowDocs>();
+                lock_docs(&state).remove(window.label());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             open_document,
             save_document,
@@ -327,6 +458,10 @@ pub fn run() {
             write_draft,
             read_draft,
             clear_draft,
+            new_window,
+            set_window_document,
+            focus_document,
+            recover_windows,
             analyze,
             startup_file
         ])

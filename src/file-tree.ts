@@ -12,6 +12,8 @@ export interface FileTreeOptions {
   createFile: (dir: string, name: string) => Promise<string>;
   createDirectory: (dir: string, name: string) => Promise<string>;
   rename: (path: string, newName: string) => Promise<string>;
+  /** 在另一個視窗開啟文件。 */
+  openInNewWindow: (path: string) => void;
   /** 把項目搬進另一個資料夾，回傳新的路徑。 */
   move: (path: string, dir: string) => Promise<string>;
   trash: (path: string) => Promise<void>;
@@ -412,6 +414,7 @@ export class FileTree {
     item("新增資料夾", () => this.startCreate(true, dir));
     if (entry) {
       menu.append(document.createElement("hr"));
+      if (!entry.isDir) item("在新視窗開啟", () => this.options.openInNewWindow(entry.path));
       item("重新命名", () => this.startRename(entry));
       item("移到資源回收筒", () => void this.trash(entry));
     }

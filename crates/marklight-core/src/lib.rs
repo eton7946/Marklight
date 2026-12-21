@@ -23,6 +23,7 @@ pub mod sanitize;
 pub mod search;
 pub mod stats;
 pub mod themes;
+pub mod windows;
 
 pub use document::{Document, DocumentError, LineEnding};
 pub use drafts::Draft;

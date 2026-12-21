@@ -45,6 +45,16 @@ export const analyze = (text: string, syntax: SyntaxOptions = {}, preview = true
 
 export const startupFile = () => invoke<string | null>("startup_file");
 
+/** 開一個新視窗；有指定文件而且別的視窗已經開著它，會改成把那個視窗叫到前面。 */
+export const newWindow = (path: string | null) => invoke<void>("new_window", { path });
+/** 告訴後端這個視窗現在開著哪份文件（未命名是 null）。 */
+export const setWindowDocument = (path: string | null) =>
+  invoke<void>("set_window_document", { path });
+/** 別的視窗已經開著這份文件時，把它叫到前面並回傳 true。 */
+export const focusDocument = (path: string) => invoke<boolean>("focus_document", { path });
+/** 重新開啟上次沒有正常關閉、留有草稿的其他視窗；回傳開了幾個。 */
+export const recoverWindows = () => invoke<number>("recover_windows");
+
 export interface Entry {
   name: string;
   path: string;
