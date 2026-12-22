@@ -1,4 +1,6 @@
-// 視窗上方的選單列，以及編輯區的右鍵選單。兩者共用同一種彈出選單。
+// 彈出選單：工具列按鈕展開的下拉、編輯區與檔案樹的右鍵選單都用這一種。
+
+import { type IconName, createIcon } from "./icons";
 
 export interface MenuItem {
   /** 測試與樣式用的代號。 */
@@ -18,23 +20,24 @@ export interface MenuItem {
   action?: { label: string; title: string; run: () => void };
   /** 第二行的說明文字（例如檔案所在的資料夾）。 */
   detail?: string;
-}
-
-export interface MenuDefinition {
-  label: string;
-  /** 每次打開時才產生內容，勾選狀態與快捷鍵提示才會是最新的。 */
-  items: () => MenuItem[];
+  icon?: IconName;
+  /** 加在這一項上的樣式類別（例如標題的字級）。 */
+  className?: string;
 }
 
 let openPopup: HTMLElement | null = null;
 let onClose: (() => void) | null = null;
-/** 選單列開著時，左右方向鍵切換到相鄰的選單。右鍵選單沒有這個行為。 */
-let onHorizontal: ((step: 1 | -1) => void) | null = null;
+/** 展開選單的按鈕；右鍵選單沒有。再按一次同一個按鈕是關閉。 */
+let openAnchor: HTMLElement | null = null;
+/** 圖示排成格子時一列有幾個；一般的直向選單是 1。 */
+let columns = 1;
 
 export function closeMenus() {
   openPopup?.remove();
   openPopup = null;
-  onHorizontal = null;
+  openAnchor?.setAttribute("aria-expanded", "false");
+  openAnchor = null;
+  columns = 1;
   const callback = onClose;
   onClose = null;
   callback?.();
@@ -55,7 +58,7 @@ function renderItems(popup: HTMLElement, items: () => MenuItem[]) {
       continue;
     }
     const row = document.createElement("div");
-    row.className = "menu-row";
+    row.className = item.className ? `menu-row ${item.className}` : "menu-row";
 
     const button = document.createElement("button");
     button.type = "button";
@@ -68,6 +71,11 @@ function renderItems(popup: HTMLElement, items: () => MenuItem[]) {
     const check = document.createElement("span");
     check.className = "menu-check";
     check.textContent = item.checked ? "✓" : "";
+    if (item.icon) {
+      check.replaceChildren(createIcon(item.icon, 20));
+      // 圖示排成格子時不顯示快捷鍵，放在滑鼠停留的說明裡
+      button.title = item.hint ? `${item.label}（${item.hint}）` : (item.label ?? "");
+    }
     const label = document.createElement("span");
     label.className = "menu-label";
     label.textContent = item.label ?? "";
@@ -104,19 +112,30 @@ function renderItems(popup: HTMLElement, items: () => MenuItem[]) {
   popup.replaceChildren(...rows);
 }
 
-/** 在指定位置顯示選單；會收到靠近視窗邊緣時往回收的處理。 */
-function showPopup(x: number, y: number, items: () => MenuItem[], closed?: () => void): HTMLElement {
+/** 把選單放在指定位置；超出視窗時往回收。 */
+function place(popup: HTMLElement, x: number, y: number) {
+  const { width, height } = popup.getBoundingClientRect();
+  popup.style.left = `${Math.max(0, Math.min(x, window.innerWidth - width - 4))}px`;
+  popup.style.top = `${Math.max(0, Math.min(y, window.innerHeight - height - 4))}px`;
+}
+
+/** 在指定位置顯示選單。 */
+function showPopup(
+  x: number,
+  y: number,
+  items: () => MenuItem[],
+  closed?: () => void,
+  className = "",
+): HTMLElement {
   closeMenus();
   const popup = document.createElement("div");
-  popup.className = "context-menu";
+  popup.className = `context-menu ${className}`.trim();
   popup.setAttribute("role", "menu");
   // 在選單上按下滑鼠不要搶走編輯區的焦點，格式指令才會作用在原本的選取範圍
   popup.addEventListener("mousedown", (event) => event.preventDefault());
   renderItems(popup, items);
   document.body.append(popup);
-  const { width, height } = popup.getBoundingClientRect();
-  popup.style.left = `${Math.max(0, Math.min(x, window.innerWidth - width - 4))}px`;
-  popup.style.top = `${Math.max(0, Math.min(y, window.innerHeight - height - 4))}px`;
+  place(popup, x, y);
   openPopup = popup;
   onClose = closed ?? null;
   return popup;
@@ -128,7 +147,7 @@ export function showContextMenu(x: number, y: number, items: MenuItem[]) {
 
 document.addEventListener("mousedown", (event) => {
   const target = event.target as HTMLElement;
-  if (openPopup && !openPopup.contains(target) && !target.closest(".menubar-button")) closeMenus();
+  if (openPopup && !openPopup.contains(target) && !openAnchor?.contains(target)) closeMenus();
 });
 // 選單開著時鍵盤歸選單管。用滑鼠打開選單時焦點還留在編輯區，
 // 所以要在捕捉階段攔下來，否則方向鍵會去移動文件裡的游標。
@@ -144,10 +163,10 @@ document.addEventListener(
         closeMenus();
         break;
       case "ArrowDown":
-        focusAt(index + 1);
+        focusAt(index < 0 ? 0 : index + columns);
         break;
       case "ArrowUp":
-        focusAt(index < 0 ? -1 : index - 1);
+        focusAt(index < 0 ? -1 : index - columns);
         break;
       case "Home":
         focusAt(0);
@@ -157,7 +176,7 @@ document.addEventListener(
         break;
       case "ArrowLeft":
       case "ArrowRight":
-        onHorizontal?.(event.key === "ArrowRight" ? 1 : -1);
+        if (columns > 1) focusAt(event.key === "ArrowRight" ? index + 1 : Math.max(index, 0) - 1);
         break;
       case "Enter":
       case " ":
@@ -177,52 +196,35 @@ document.addEventListener(
 window.addEventListener("blur", closeMenus);
 window.addEventListener("resize", closeMenus);
 
+export interface AnchoredMenuOptions {
+  /** 加在整個選單上的樣式類別。 */
+  className?: string;
+  /** 圖示排成格子時一列放幾個。 */
+  columns?: number;
+  /** 選單關掉後（不論有沒有選）通知，用來把焦點還給編輯區。 */
+  closed?: () => void;
+}
+
 /**
- * 選單列。點標題打開；已經有選單開著時，滑到別的標題會直接切換；
- * 左右方向鍵切換選單，上下方向鍵在項目間移動。
+ * 在按鈕下方展開選單；同一個按鈕已經展開時改為關閉。
+ * 內容每次展開才產生，勾選狀態與快捷鍵提示才會是最新的。
  */
-export function createMenuBar(container: HTMLElement, menus: MenuDefinition[], afterClose: () => void) {
-  container.setAttribute("role", "menubar");
-  let current = -1;
-
-  const buttons = menus.map((menu, index) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "menubar-button";
-    button.textContent = menu.label;
-    button.setAttribute("aria-haspopup", "menu");
-    button.setAttribute("aria-expanded", "false");
-    button.addEventListener("mousedown", (event) => event.preventDefault());
-    button.addEventListener("click", () => (current === index ? closeMenus() : open(index)));
-    button.addEventListener("mouseenter", () => {
-      if (current >= 0 && current !== index) open(index);
-    });
-    container.append(button);
-    return button;
-  });
-
-  function open(index: number, focusFirst = false) {
-    const button = buttons[index];
-    const rect = button.getBoundingClientRect();
-    const popup = showPopup(rect.left, rect.bottom + 2, menus[index].items, () => {
-      buttons[index].setAttribute("aria-expanded", "false");
-      // 切換到另一個選單時 current 已經被改掉，不算真正關閉
-      if (current === index) {
-        current = -1;
-        afterClose();
-      }
-    });
-    current = index;
-    button.setAttribute("aria-expanded", "true");
-    onHorizontal = (step) => open((index + step + menus.length) % menus.length, true);
-    if (focusFirst) popup.querySelector<HTMLElement>(".menu-item:not(:disabled)")?.focus();
+export function toggleMenu(
+  anchor: HTMLElement,
+  items: () => MenuItem[],
+  options: AnchoredMenuOptions = {},
+) {
+  if (openAnchor === anchor) {
+    closeMenus();
+    return;
   }
-
-  return {
-    /** 依標題打開選單（測試與快捷鍵用）。 */
-    open: (label: string) => {
-      const index = menus.findIndex((menu) => menu.label === label);
-      if (index >= 0) open(index, true);
-    },
-  };
+  const rect = anchor.getBoundingClientRect();
+  const popup = showPopup(rect.left, rect.bottom + 4, items, options.closed, options.className);
+  if (options.columns) {
+    columns = options.columns;
+    popup.style.gridTemplateColumns = `repeat(${columns}, 1fr)`;
+    place(popup, rect.left, rect.bottom + 4);
+  }
+  openAnchor = anchor;
+  anchor.setAttribute("aria-expanded", "true");
 }

@@ -7,6 +7,29 @@ import {
   type StateCommand,
 } from "@codemirror/state";
 
+import { type InlineKind, LINE_PATTERNS, type LineKind, enclosingInline } from "./format-state";
+
+/**
+ * 兩邊的星號數夠不夠當這種標記。`**文字**` 兩邊雖然也有 `*`，但那是粗體，不是斜體；
+ * 只有單數個（`*` 或 `***`）才包含斜體。其他標記不必數。
+ */
+function countsAs(open: string, before: string, after: string): boolean {
+  if (open !== "*") return true;
+  const run = (text: string, pattern: RegExp) => pattern.exec(text)![0].length;
+  return Math.min(run(before, /\**$/), run(after, /^\**/)) % 2 === 1;
+}
+
+/** 標記在選取範圍外側：**|文字|** */
+export const isWrapped = (before: string, after: string, open: string, close = open) =>
+  before.endsWith(open) && after.startsWith(close) && countsAs(open, before, after);
+
+/** 標記在選取範圍內側：|**文字**| */
+export function wrapsItself(text: string, open: string, close = open): boolean {
+  if (text.length < open.length + close.length) return false;
+  if (!text.startsWith(open) || !text.endsWith(close)) return false;
+  return countsAs(open, /^\**/.exec(text)![0], /\**$/.exec(text)![0]);
+}
+
 /**
  * 用一對標記包住選取範圍；已經包住就拿掉。沒有選取時插入一對標記並把游標放中間。
  * 前後標記相同時（`**`）只給一個；不同時（`<u>` 與 `</u>`）兩個都給。
@@ -15,12 +38,11 @@ export function toggleWrap(open: string, close = open): StateCommand {
   return ({ state, dispatch }) => {
     const tr = state.changeByRange((range) => {
       const { from, to } = range;
-      const before = state.sliceDoc(from - open.length, from);
-      const after = state.sliceDoc(to, to + close.length);
       const inner = state.sliceDoc(from, to);
 
       // 標記在選取範圍外側：**|文字|**
-      if (before === open && after === close) {
+      const before = state.sliceDoc(Math.max(0, from - 3), from);
+      if (isWrapped(before, state.sliceDoc(to, to + 4), open, close)) {
         return {
           changes: [
             { from: from - open.length, to: from },
@@ -30,11 +52,7 @@ export function toggleWrap(open: string, close = open): StateCommand {
         };
       }
       // 標記在選取範圍內側：|**文字**|
-      if (
-        inner.length >= open.length + close.length &&
-        inner.startsWith(open) &&
-        inner.endsWith(close)
-      ) {
+      if (wrapsItself(inner, open, close)) {
         return {
           changes: [
             { from, to: from + open.length },
@@ -49,6 +67,38 @@ export function toggleWrap(open: string, close = open): StateCommand {
           { from: to, insert: close },
         ],
         range: EditorSelection.range(from + open.length, to + open.length),
+      };
+    });
+    dispatch(state.update(tr, { scrollIntoView: true, userEvent: "input" }));
+    return true;
+  };
+}
+
+/**
+ * 切換行內格式。已經在這種格式裡面（哪怕只是游標停在中間）就拿掉整段的標記，
+ * 否則用標記包住選取範圍。游標剛好在內容的最後面時是跳出去，接著打的字就不再套用。
+ */
+export function toggleInline(kind: InlineKind, open: string, close = open): StateCommand {
+  const wrap = toggleWrap(open, close);
+  return (target) => {
+    const { state, dispatch } = target;
+    const { ranges } = state.selection;
+    const spans = ranges.map((range) => enclosingInline(state, kind, range.from, range.to));
+    if (spans.some((span) => span === null)) return wrap(target);
+    let index = 0;
+    const tr = state.changeByRange((range) => {
+      const { from, to, innerFrom, innerTo } = spans[index++]!;
+      if (range.empty && range.head === innerTo && innerTo > innerFrom) {
+        return { range: EditorSelection.cursor(to) };
+      }
+      const move = (pos: number) =>
+        Math.min(Math.max(pos, innerFrom), innerTo) - (innerFrom - from);
+      return {
+        changes: [
+          { from, to: innerFrom },
+          { from: innerTo, to },
+        ],
+        range: EditorSelection.range(move(range.anchor), move(range.head)),
       };
     });
     dispatch(state.update(tr, { scrollIntoView: true, userEvent: "input" }));
@@ -117,8 +167,6 @@ export function insertLink(image = false): StateCommand {
   };
 }
 
-type LineKind = "quote" | "bullet" | "ordered" | "task";
-
 const LIST_MARKER = /^(\s*)(?:[-*+] \[[ xX]\] |[-*+] |\d+[.)] )/;
 
 /**
@@ -142,19 +190,13 @@ export function toggleLinePrefix(kind: LineKind): StateCommand {
     const targets = lines.length > 1 ? lines.filter((l) => l.text.trim() !== "") : lines;
     if (targets.length === 0) return false;
 
-    const has: Record<LineKind, RegExp> = {
-      quote: /^\s*> ?/,
-      bullet: /^\s*[-*+] (?!\[[ xX]\] )/,
-      ordered: /^\s*\d+[.)] /,
-      task: /^\s*[-*+] \[[ xX]\] /,
-    };
-    const allHave = targets.every((l) => has[kind].test(l.text));
+    const allHave = targets.every((l) => LINE_PATTERNS[kind].test(l.text));
 
     const changes: ChangeSpec[] = [];
     targets.forEach((line, index) => {
       if (kind === "quote") {
         if (allHave) {
-          const mark = has.quote.exec(line.text)![0];
+          const mark = LINE_PATTERNS.quote.exec(line.text)![0];
           changes.push({ from: line.from, to: line.from + mark.length });
         } else {
           changes.push({ from: line.from, insert: "> " });
@@ -267,6 +309,17 @@ export function shiftHeading(delta: 1 | -1): StateCommand {
   };
 }
 
+/** 行內格式的前後標記。代號和下面的指令代號相同。 */
+export const inlineMarks: Record<InlineKind, readonly [open: string, close: string]> = {
+  bold: ["**", "**"],
+  italic: ["*", "*"],
+  inlineCode: ["`", "`"],
+  strikethrough: ["~~", "~~"],
+  underline: ["<u>", "</u>"],
+};
+
+const inline = (kind: InlineKind) => toggleInline(kind, ...inlineMarks[kind]);
+
 /** 格式化指令與預設快捷鍵（對照 Typora）。實際按鍵可在偏好設定更改。 */
 export const formatCommands: {
   id: string;
@@ -274,11 +327,11 @@ export const formatCommands: {
   defaultKey: string;
   run: StateCommand;
 }[] = [
-  { id: "bold", label: "粗體", defaultKey: "Mod-b", run: toggleWrap("**") },
-  { id: "italic", label: "斜體", defaultKey: "Mod-i", run: toggleWrap("*") },
-  { id: "inlineCode", label: "行內程式碼", defaultKey: "Mod-Shift-`", run: toggleWrap("`") },
-  { id: "strikethrough", label: "刪除線", defaultKey: "Alt-Shift-5", run: toggleWrap("~~") },
-  { id: "underline", label: "底線", defaultKey: "Mod-u", run: toggleWrap("<u>", "</u>") },
+  { id: "bold", label: "粗體", defaultKey: "Mod-b", run: inline("bold") },
+  { id: "italic", label: "斜體", defaultKey: "Mod-i", run: inline("italic") },
+  { id: "inlineCode", label: "行內程式碼", defaultKey: "Mod-Shift-`", run: inline("inlineCode") },
+  { id: "strikethrough", label: "刪除線", defaultKey: "Alt-Shift-5", run: inline("strikethrough") },
+  { id: "underline", label: "底線", defaultKey: "Mod-u", run: inline("underline") },
   ...[1, 2, 3, 4, 5, 6].map((level) => ({
     id: `heading${level}`,
     label: `標題 ${level}`,

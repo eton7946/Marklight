@@ -298,12 +298,28 @@ await page.addInitScript(({ text, coreHtml }) => {
   };
 }, { text: sample, coreHtml });
 
-/** 打開選單列上的某個選單，回傳裡面指定代號的項目。 */
-const menuItem = async (menu, id) => {
-  await page.locator(".menubar-button", { hasText: menu }).click();
+/** 每個指令在工具列的哪個分頁；要先展開選單的再加上那個按鈕的代號。 */
+const TOOL_PLACES = {
+  file: ["new", "newWindow", "open", "openFolder", "saveAs", "exportPdf", "exportHtml", "exportImage", "export-docx"],
+  "file/exportMenu": ["export-odt", "export-rtf", "export-epub", "export-latex"],
+  home: ["bold", "italic", "find", "searchFiles", "bulletList"],
+  "home/style": ["heading1", "heading2", "paragraph", "headingUp"],
+  "home/clipboardMenu": ["pastePlain", "copyHtmlSource", "selectAll"],
+  insert: ["horizontalRule", "mathBlock"],
+  view: ["toggleSidebar", "togglePreview", "toggleMode", "focusMode", "typewriterMode", "zoomIn", "zoomOut", "zoomReset"],
+};
+/** 切到指令所在的分頁（需要時展開選單），回傳它的按鈕。 */
+const toolFor = async (id) => {
+  const place = Object.keys(TOOL_PLACES).find((key) => TOOL_PLACES[key].includes(id));
+  if (!place) return page.locator(`#toolbar .tool-top [data-action="${id}"]`);
+  const [tab, menu] = place.split("/");
+  const tabButton = page.locator(`[data-tool-tab="${tab}"]`);
+  if ((await tabButton.getAttribute("aria-selected")) !== "true") await tabButton.click();
+  if (!menu) return page.locator(`#tool-panel [data-action="${id}"]`);
+  await page.locator(`#tool-panel [data-action="${menu}"]`).click();
   return page.locator(`.context-menu [data-action="${id}"]`);
 };
-const runMenu = async (menu, id) => (await menuItem(menu, id)).first().click();
+const runTool = async (id) => (await toolFor(id)).click();
 
 const shot = (name) =>
   page.screenshot({ path: new URL(`${name}.png`, shots).pathname });
@@ -611,7 +627,7 @@ try {
   assert.equal(await page.locator(".ml-table-grid").count(), 1, "刪除表格");
 
   // 偏好設定：關掉行內公式後回到一般文字
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await page.locator('[data-syntax="inlineMath"]').uncheck();
   await page.locator("#settings menu button").click();
   await clickText("有序一");
@@ -621,7 +637,7 @@ try {
 
   // ---- 階段 4：檔案樹 ----
   assert.equal((await page.locator("#files").innerText()).trim(), "尚未開啟資料夾");
-  await runMenu("檔案", "openFolder");
+  await runTool("openFolder");
   await page.waitForSelector(".tree-item");
   assert.equal(await page.locator(".tree-root-name").innerText(), "notes");
   assert.deepEqual(await page.locator(".tree-item").allInnerTexts(), [
@@ -665,13 +681,8 @@ try {
   assert.equal(await opacityOf("第三段"), "0.3", "其他段落淡化");
   await clickText("甲");
   assert.deepEqual(await page.locator(".ml-focused").allInnerTexts(), ["- 甲", "•乙"], "整個清單一起");
-  assert.equal(await (await menuItem("檢視", "focusMode")).getAttribute("aria-checked"), "true");
-  assert.equal(
-    await page.locator('.context-menu [data-action="typewriterMode"]').getAttribute("aria-checked"),
-    "false",
-  );
-  await page.keyboard.press("Escape");
-  assert.equal(await page.locator(".context-menu").count(), 0, "Esc 關閉選單");
+  assert.equal(await (await toolFor("focusMode")).getAttribute("aria-pressed"), "true", "開著的模式亮起來");
+  assert.equal(await (await toolFor("typewriterMode")).getAttribute("aria-pressed"), "false");
   await shot("09-focus-mode");
 
   await page.keyboard.press("F9");
@@ -687,7 +698,7 @@ try {
   await page.keyboard.press("F9");
 
   // ---- 階段 4：主題、自訂 CSS、搜尋 ----
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await page.locator("#setting-theme").selectOption("dark");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
   assert.equal(
@@ -775,7 +786,7 @@ try {
 
   // ---- 階段 5：匯出 ----
   await page.evaluate(() => (window.__useCoreHtml = true));
-  await runMenu("檔案", "exportHtml");
+  await runTool("exportHtml");
   await page.waitForFunction(() => window.__savedPath === "/notes/匯出.html", null, { timeout: 60000 });
   const exported = await page.evaluate(() => window.__saved);
   assert.ok(exported.startsWith("<!doctype html>"));
@@ -803,7 +814,7 @@ try {
   await standalone.close();
 
   // PDF：排版放進列印區域並呼叫系統列印
-  await runMenu("檔案", "exportPdf");
+  await runTool("exportPdf");
   await page.waitForFunction(() => window.__printed === 1, null, { timeout: 60000 });
   assert.equal(await page.locator("#print-root").isVisible(), false, "列印區域平常看不到");
   await page.emulateMedia({ media: "print" });
@@ -897,10 +908,10 @@ try {
 
   // 開著預覽時，標題的錨點不會和介面元素的 id 相衝
   await page.evaluate(() => (window.__useCoreHtml = true));
-  await runMenu("檢視", "togglePreview");
+  await runTool("togglePreview");
   await page.waitForFunction(() => document.querySelector("#preview h2"));
   assert.equal(await page.locator("#preview [id]").count(), 0, "預覽裡的元素不帶 id");
-  await runMenu("檢視", "togglePreview");
+  await runTool("togglePreview");
   await page.evaluate(() => (window.__useCoreHtml = false));
 
   await page.locator(".tree-file", { hasText: "other.md" }).click();
@@ -982,7 +993,8 @@ try {
   assert.ok(!(await treeNames()).includes("改名後.md"));
 
   // ---- 最近開啟 ----
-  await page.locator(".menubar-button", { hasText: "檔案" }).click();
+  await page.locator('[data-tool-tab="file"]').click();
+  await page.locator('[data-action="recentMenu"]').click();
   const recentRows = page.locator(".context-menu .menu-row", { has: page.locator('[data-action="recent"]') });
   const recentNames = () =>
     recentRows.locator(".menu-label").evaluateAll((els) => els.map((el) => el.firstChild.textContent));
@@ -1222,46 +1234,196 @@ try {
     `公式原始碼：${JSON.stringify(text.slice(-130))}`,
   );
 
-  // ---- 選單列與右鍵選單 ----
-  // 透過選單套用格式：選取範圍要留著
+  // ---- 工具列與右鍵選單 ----
+  const pressed = (id, scope = "#toolbar") => page.locator(`${scope} [data-action="${id}"]`).getAttribute("aria-pressed");
+  // 透過工具列套用格式：選取範圍要留著
   await page.keyboard.press("Control+End");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   await page.keyboard.type("選單測試文字");
   for (let i = 0; i < 2; i++) await page.keyboard.press("Shift+ArrowLeft");
-  await runMenu("格式", "bold");
-  assert.ok((await save()).endsWith("選單測試**文字**"), "從選單套用粗體，作用在原本選取的文字");
+  await runTool("bold");
+  assert.ok((await save()).endsWith("選單測試**文字**"), "套用粗體，作用在原本選取的文字");
   assert.equal(await page.locator("#status-selection").innerText(), "已選取 2 字詞 · 2 字元");
-
-  // 滑到另一個選單標題會直接切換
-  await page.locator(".menubar-button", { hasText: "格式" }).click();
-  await page.locator(".menubar-button", { hasText: "段落" }).hover();
-  assert.equal(await page.locator('.context-menu [data-action="heading1"]').count(), 1, "滑過去就切換選單");
-  assert.equal(
-    await page.locator('.context-menu [data-action="heading1"] .menu-hint').innerText(),
-    "Ctrl+1",
-    "選單上顯示快捷鍵",
-  );
-  await page.screenshot({ path: new URL("15-menu.png", shots).pathname, clip: { x: 0, y: 0, width: 1100, height: 620 } });
-  // 方向鍵：往右切到下一個選單，往下移到項目
+  assert.equal(await pressed("bold"), "true", "粗體按鈕亮起");
+  assert.equal(await pressed("italic"), "false");
+  // 游標只是停在粗體中間：按鈕一樣亮著，再按一次拿掉整段的標記
   await page.keyboard.press("ArrowRight");
-  assert.equal(await page.locator('.context-menu [data-action="bold"]').count(), 1);
-  await page.keyboard.press("ArrowDown");
-  assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "italic");
-  await page.keyboard.press("Escape");
-  assert.equal(await page.evaluate(() => document.activeElement.closest(".cm-content") !== null), true, "關掉選單後焦點回到編輯區");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await pressed("bold"), "true");
+  await runTool("bold");
+  assert.ok((await save()).endsWith("選單測試文字"), "游標在粗體裡，再按一次就取消");
+  assert.equal(await pressed("bold"), "false");
+  await page.keyboard.press("Control+z");
+  assert.ok((await save()).endsWith("選單測試**文字**"));
 
-  // 檢視選單的勾選狀態
-  await runMenu("檢視", "toggleMode");
-  assert.equal(await (await menuItem("檢視", "toggleMode")).getAttribute("aria-checked"), "true");
-  await page.locator('.context-menu [data-action="toggleMode"]').click();
+  // 段落樣式：顯示目前的樣式，展開後可以用鍵盤選
+  const styleTool = page.locator('#toolbar [data-action="style"]');
+  assert.equal(await styleTool.innerText(), "內文");
+  await styleTool.click();
+  assert.equal(await page.locator('.context-menu [data-action="heading1"] .menu-hint').innerText(), "Ctrl+1", "顯示快捷鍵");
+  assert.equal(await page.locator('.context-menu [data-action="paragraph"]').getAttribute("aria-checked"), "true");
+  await page.screenshot({ path: new URL("15-toolbar.png", shots).pathname, clip: { x: 0, y: 0, width: 1100, height: 620 } });
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "heading2");
+  await page.keyboard.press("Enter");
+  assert.match(await save(), /\n## +選單測試\*\*文字\*\*$/);
+  assert.equal(await styleTool.innerText(), "標題 2");
+  assert.equal(await page.evaluate(() => document.activeElement.closest(".cm-content") !== null), true, "選完焦點回到編輯區");
+  // 選同一個樣式不會變回內文；同一個按鈕再按一次、按 Esc 都是關閉
+  await runTool("heading2");
+  assert.equal(await styleTool.innerText(), "標題 2");
+  await styleTool.click();
+  await styleTool.click();
+  assert.equal(await page.locator(".context-menu").count(), 0);
+  await styleTool.click();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".context-menu").count(), 0, "Esc 關閉選單");
+  await runTool("paragraph");
+  assert.ok((await save()).endsWith("\n選單測試**文字**"));
+
+  // 清單按鈕亮起與取消
+  await runTool("bulletList");
+  assert.equal(await pressed("bulletList"), "true");
+  await runTool("bulletList");
+  assert.equal(await pressed("bulletList"), "false");
+
+  // 檢視分頁的開關
+  await runTool("toggleMode");
+  assert.equal(await pressed("toggleMode"), "true");
+  await runTool("toggleMode");
   assert.equal(await page.locator(".ml-live").count(), 1);
 
-  // 段落選單：分隔線
+  // 收合：只剩分頁；記住狀態；點分頁再展開
+  const barHeight = () => page.locator("#toolbar").evaluate((el) => el.getBoundingClientRect().height);
+  assert.ok((await barHeight()) <= 70, `展開時不超過 70 像素（${await barHeight()}）`);
+  await runTool("toggleToolbar");
+  assert.equal(await page.locator("#tool-panel").count(), 0);
+  assert.ok((await barHeight()) <= 34, `收合後不超過 34 像素（${await barHeight()}）`);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("marklight.settings")).toolbarOpen), false);
+  await page.locator(".cm-content").press("Control+F1");
+  assert.equal(await page.locator("#tool-panel").count(), 1, "快捷鍵展開");
+  await page.locator('[data-tool-tab="home"]').dblclick();
+  assert.equal(await page.locator("#tool-panel").count(), 0, "在分頁上按兩下收合");
+  await page.locator('[data-tool-tab="insert"]').click();
+  assert.equal(await page.locator("#tool-panel").getAttribute("data-panel"), "insert");
+
+  // 視窗變窄：常用分頁只留圖示，仍然是一列
+  const fullSize = page.viewportSize();
+  await page.locator('[data-tool-tab="home"]').click();
+  await page.setViewportSize({ width: 800, height: 700 });
+  assert.equal(await page.locator('#toolbar [data-action="find"] .tool-text').isVisible(), false);
+  assert.ok((await barHeight()) <= 70, "窄視窗不折行");
+  await shot("25-toolbar-narrow");
+  await page.setViewportSize(fullSize);
+
+  // 插入分頁：分隔線
   await page.keyboard.press("Control+End");
-  await runMenu("段落", "horizontalRule");
+  await runTool("horizontalRule");
   await page.keyboard.type("分隔線之後");
   assert.ok((await save()).endsWith("**文字**\n\n---\n分隔線之後"));
+
+  // ---- 選取時浮出的按鈕、空白行的「＋」 ----
+  const bar = page.locator(".ml-selection-bar");
+  const plus = page.locator(".ml-blank-line");
+  assert.equal(await bar.count(), 0, "沒有選取時不出現");
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Shift+ArrowLeft");
+  await bar.waitFor({ state: "visible" });
+  const selectedLine = await page.locator(".cm-line", { hasText: "分隔線之後" }).boundingBox();
+  const barBox = await bar.boundingBox();
+  assert.ok(barBox.y + barBox.height <= selectedLine.y + 4, "在選取的文字上方，不蓋住它");
+  assert.deepEqual(
+    await bar.locator(".tool").evaluateAll((els) => els.map((el) => el.dataset.action)),
+    ["paragraph", "heading1", "heading2", "heading3", "bold", "italic", "underline", "strikethrough", "inlineCode", "link"],
+  );
+  assert.equal(await pressed("paragraph", ".ml-selection-bar"), "true");
+  await bar.locator('[data-action="italic"]').click();
+  assert.ok((await save()).endsWith("分隔線*之後*"));
+  assert.equal(await pressed("italic", ".ml-selection-bar"), "true", "套用後還在，而且亮起");
+  await shot("23-selection-bar");
+  await bar.locator('[data-action="heading2"]').click();
+  assert.ok((await save()).endsWith("## 分隔線*之後*"));
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await bar.count(), 0, "取消選取就收起來");
+  // 用滑鼠拖曳選取：放開才出現
+  const drag = await page.locator(".cm-line", { hasText: "第二段" }).first().boundingBox();
+  await page.mouse.move(drag.x + 4, drag.y + drag.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(drag.x + 44, drag.y + drag.height / 2, { steps: 4 });
+  assert.equal(await bar.count(), 0, "拖曳途中不出現");
+  await page.mouse.up();
+  await bar.waitFor({ state: "visible" });
+  // 焦點離開編輯區（例如打開尋找）就收起來
+  await page.keyboard.press("Control+f");
+  await bar.waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+
+  // 空白行：左邊出現「＋」，打字就消失
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await plus.waitFor({ state: "visible" });
+  const plusBox = await plus.boundingBox();
+  const textLeft = (await page.locator(".cm-line").last().boundingBox()).x;
+  assert.ok(plusBox.x + plusBox.width <= textLeft, "在文字左邊的留白裡，不推動游標");
+  await page.keyboard.type("字");
+  assert.equal(await plus.count(), 0);
+  await page.keyboard.press("Backspace");
+  await plus.locator("button").click();
+  assert.deepEqual(
+    await page.locator(".insert-menu .menu-label").allInnerTexts(),
+    ["圖片", "表格", "程式碼", "公式", "分隔線", "無序清單", "有序清單", "任務清單", "引用"],
+  );
+  await shot("24-insert-menu");
+  // 排成格子：往下是跳一整列
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "bulletList");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("從加號插入");
+  assert.ok((await save()).endsWith("\n- 從加號插入"));
+  // 程式碼區塊裡的空白行不出現「＋」，選取也不出現格式按鈕
+  // （空的清單項目要按幾次 Enter 才會離開清單）
+  for (let i = 0; i < 4 && (await plus.count()) === 0; i++) await page.keyboard.press("Enter");
+  await plus.locator("button").click();
+  await page.locator('.insert-menu [data-action="codeBlock"]').click();
+  assert.equal(await plus.count(), 0, "程式碼區塊裡不出現");
+  await page.keyboard.type("let a = 1;");
+  await page.keyboard.press("Shift+Home");
+  assert.equal(await bar.count(), 0, "程式碼不能套用格式");
+  // 偏好設定可以關掉
+  await runTool("settings");
+  await page.locator("#setting-floating-tools").uncheck();
+  await page.locator("#settings menu button").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  assert.equal(await plus.count(), 0);
+  await runTool("settings");
+  await page.locator("#setting-floating-tools").check();
+  await page.locator("#settings menu button").click();
+
+  // ---- 表格儲存格裡的格式按鈕 ----
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.locator('[data-tool-tab="home"]').click();
+  await page.locator('#toolbar [data-action="insertTable"]').click();
+  await page.waitForFunction(() => document.activeElement.closest(".ml-table-grid"));
+  await page.keyboard.type("欄名稱");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.waitForFunction(() => document.querySelector('#toolbar [data-action="style"]').disabled);
+  assert.equal(await page.locator('#toolbar [data-action="bulletList"]').isDisabled(), true, "儲存格裡不能放清單");
+  await page.locator('#toolbar [data-action="bold"]').click();
+  assert.ok((await save()).includes("| 欄**名稱** |"), "作用在儲存格裡選取的字");
+  assert.equal(await page.evaluate(() => document.getSelection().toString()), "名稱", "選取範圍留著");
+  await page.keyboard.press("Control+b");
+  assert.ok((await save()).includes("| 欄名稱 |"), "快捷鍵再按一次取消");
+  await page.locator(".cm-line", { hasText: "第二段" }).first().click();
+  await page.waitForFunction(() => !document.querySelector('#toolbar [data-action="style"]').disabled);
 
   // 編輯區的右鍵選單：在連結上多出連結的項目
   await page.locator(".ml-link", { hasText: "回到範例" }).click({ button: "right" });
@@ -1450,14 +1612,14 @@ try {
   assert.ok((await page.title()).startsWith("other.md"), "放開在別的檔案上不會把它打開");
 
   // ---- 縮放 ----
-  await runMenu("檢視", "zoomIn");
-  await runMenu("檢視", "zoomIn");
+  await runTool("zoomIn");
+  await runTool("zoomIn");
   assert.deepEqual(await page.evaluate(() => window.__zooms), [1.1, 1.2]);
   assert.equal(await page.locator("#status-zoom").innerText(), "120%");
   await page.locator(".cm-content").click();
   await page.keyboard.press("Control+Shift+_");
   assert.equal(await page.locator("#status-zoom").innerText(), "110%", "快捷鍵縮小");
-  await runMenu("檢視", "zoomReset");
+  await runTool("zoomReset");
   assert.equal(await page.locator("#status-zoom").innerText(), "", "100% 時不顯示");
   assert.equal((await page.evaluate(() => window.__zooms)).at(-1), 1);
 
@@ -1492,7 +1654,7 @@ try {
   await save();
   await page.waitForFunction(() => window.__draftCleared >= 1);
 
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await page.locator("#setting-autosave").check();
   await page.locator("#settings menu button").click();
   await clickText("第二段");
@@ -1503,7 +1665,7 @@ try {
   assert.ok((await page.evaluate(() => window.__saved)).includes("自動存"), "停止輸入後自動存檔");
   assert.ok((await page.locator("#status-message").innerText()).startsWith("已自動儲存"));
   assert.ok(!(await page.title()).startsWith("●"), "存檔後不再標示為未儲存");
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await page.locator("#setting-autosave").uncheck();
 
   // ---- 階段 6：自訂快捷鍵 ----
@@ -1531,13 +1693,13 @@ try {
   await page.keyboard.press("Control+Shift+b");
   assert.ok((await save()).includes("- **甲**"), "新的按鍵生效");
 
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await keyRow("粗體").locator(".key-reset").click();
   assert.equal(await keyRow("粗體").locator(".key-button").innerText(), "Ctrl+B", "還原成預設值");
   await page.locator("#settings menu button").click();
 
   // ---- Pandoc 匯出 ----
-  await runMenu("檔案", "new");
+  await runTool("new");
   await page.locator(".cm-content").click();
   await page.keyboard.type("# 報告\n\n**重點** 與 $x^2$\n");
   // 沒有安裝：說明怎麼裝，不會先跳存檔對話框
@@ -1545,7 +1707,7 @@ try {
     window.__messages.length = 0;
     window.__saveDialogs.length = 0;
   });
-  await runMenu("檔案", "export-docx");
+  await runTool("export-docx");
   await page.waitForFunction(() => window.__messages.length === 1);
   assert.ok((await page.evaluate(() => window.__messages[0])).includes("pandoc.org/installing.html"));
   assert.equal(await page.evaluate(() => window.__saveDialogs.length), 0);
@@ -1554,7 +1716,7 @@ try {
     window.__pandoc = "pandoc 3.1.3";
     window.__saveAnswer = "/notes/報告.docx";
   });
-  await runMenu("檔案", "export-docx");
+  await runTool("export-docx");
   await page.waitForFunction(() => window.__pandocExports.length === 1);
   assert.deepEqual(await page.evaluate(() => window.__pandocExports[0]), {
     markdown: "# 報告\n\n**重點** 與 $x^2$\n",
@@ -1570,7 +1732,7 @@ try {
   assert.equal(await page.locator("#status-message").innerText(), "已匯出 報告.docx");
   // Pandoc 回報錯誤時顯示出來
   await page.evaluate(() => (window.__messages.length = 0));
-  await runMenu("檔案", "export-epub");
+  await runTool("export-epub");
   await page.waitForFunction(() => window.__messages.length === 1);
   assert.equal(await page.evaluate(() => window.__messages[0]), "Pandoc 轉換失敗：模擬的錯誤");
   assert.equal(await page.locator(".context-menu .menu-heading").count(), 0);
@@ -1604,7 +1766,7 @@ try {
   assert.ok(!(await clipboard())["text/html"]?.includes("<h1"), "純文字不附上轉換後的 HTML");
   // 選單：把 HTML 原始碼當成文字複製
   await page.keyboard.press("Control+a");
-  await runMenu("編輯", "copyHtmlSource");
+  await runTool("copyHtmlSource");
   await page.waitForFunction(async () => (await navigator.clipboard.readText()).startsWith("<h1"));
   assert.equal(await page.locator("#status-message").innerText(), "已複製 HTML 原始碼");
   await page.keyboard.press("Control+z");
@@ -1615,7 +1777,7 @@ try {
   await page.waitForFunction(() => document.title.startsWith("other.md"));
   assert.equal(await page.evaluate(() => window.__windowDocs.at(-1)), "/notes/other.md", "回報這個視窗開著的文件");
   // 選單與快捷鍵：開空白的新視窗
-  await runMenu("檔案", "newWindow");
+  await runTool("newWindow");
   await page.locator(".cm-content").click();
   await page.keyboard.press("Control+Shift+N");
   await page.waitForFunction(() => window.__newWindows.length === 2);
@@ -1656,15 +1818,15 @@ try {
   await page.locator(".tree-file", { hasText: "sample.md" }).click();
   await page.waitForFunction(() => document.title.startsWith("sample.md"));
   await page.waitForSelector(".cm-line[data-code-line]");
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   assert.equal(await page.locator("#setting-line-numbers").isChecked(), true);
   await page.locator("#setting-line-numbers").uncheck();
   await page.locator("#settings menu button").click();
   assert.equal(await page.evaluate(() => window.__recoverCalls), 1, "主視窗啟動時檢查其他視窗留下的草稿");
 
   // ---- 智慧標點、程式碼行號、目錄層級 ----
-  await runMenu("檔案", "new");
-  await runMenu("檔案", "settings");
+  await runTool("new");
+  await runTool("settings");
   await page.locator("#setting-smart-punctuation").check();
   await page.locator("#setting-line-numbers").check();
   await page.locator("#setting-toc-depth").selectOption("2");
@@ -1691,7 +1853,7 @@ try {
   );
   await shot("22-line-numbers-toc");
   // 關掉之後恢復原狀
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await page.locator("#setting-smart-punctuation").uncheck();
   await page.locator("#setting-line-numbers").uncheck();
   await page.locator("#setting-toc-depth").selectOption("6");
@@ -1707,7 +1869,7 @@ try {
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const themeOptions = () =>
     page.locator("#setting-custom-themes option").evaluateAll((els) => els.map((el) => [el.value, el.textContent]));
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await page.locator("#setting-theme").selectOption("dark");
   const darkBg = await bg();
   assert.equal(await page.locator("#setting-custom-themes").evaluate((el) => el.hidden), true, "沒有自訂主題時不顯示分組");
@@ -1737,7 +1899,7 @@ try {
   assert.equal(await bg(), "rgb(16, 24, 32)");
   // 主題檔不見了：退回內建配色，清單裡仍看得到原因
   await page.evaluate(() => (window.__themes = ["example"]));
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await page.locator("#setting-theme").selectOption("custom:example");
   await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
   assert.equal(await bg(), "rgb(251, 250, 247)");
@@ -1752,7 +1914,7 @@ try {
   await page.waitForFunction(() => localStorage.getItem("marklight.themeCache") === null);
   assert.equal(await page.evaluate(() => document.querySelector("#theme-css").textContent), "");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), undefined);
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await page.waitForFunction(() => document.querySelectorAll("#setting-custom-themes option").length === 1);
   assert.deepEqual(await themeOptions(), [["custom:不見了", "不見了（找不到檔案）"]]);
   assert.equal(await page.locator("#setting-theme").inputValue(), "custom:不見了");
@@ -1769,10 +1931,10 @@ try {
     window.__saveAnswer = "/notes/sample.png";
   });
   // 行號的設定也套用在匯出
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await page.locator("#setting-line-numbers").check();
   await page.locator("#settings menu button").click();
-  await runMenu("檔案", "exportImage");
+  await runTool("exportImage");
   await page.waitForFunction(() => window.__binary !== null, null, { timeout: 60000 });
   const png = await page.evaluate(() => window.__binary);
   assert.equal(png.path, "/notes/sample.png");
@@ -1784,7 +1946,7 @@ try {
   writeFileSync(new URL("21-exported-image.png", shots), pngBuffer);
   assert.equal(await page.locator("#status-message").innerText(), "已匯出 sample.png");
   assert.equal(await page.locator("#image-root").count(), 0, "排版用的區域用完就拿掉");
-  await runMenu("檔案", "settings");
+  await runTool("settings");
   await page.locator("#setting-line-numbers").uncheck();
   await page.locator("#settings menu button").click();
   await page.evaluate(() => (window.__saveAnswer = undefined));

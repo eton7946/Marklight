@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <header id="menubar"></header>
+    <header id="toolbar"></header>
     <main id="workspace" class="hide-preview">
       <aside id="sidebar" data-tab="outline">
         <div class="tabs" role="tablist">
@@ -61,6 +61,10 @@
         </fieldset>
         <fieldset>
           <legend>編輯</legend>
+          <label>
+            <input type="checkbox" id="setting-floating-tools" />
+            選取文字時浮出格式按鈕，空白行顯示「＋」
+          </label>
           <label>
             <input type="checkbox" id="setting-smart-punctuation" />
             智慧標點：輸入時把 <code>"</code>、<code>--</code>、<code>...</code> 換成 “”、–、…

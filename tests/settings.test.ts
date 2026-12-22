@@ -34,6 +34,8 @@ describe("mergeSettings", () => {
       customCss: "body { color: red }",
       focusMode: true,
       typewriterMode: true,
+      toolbarOpen: false,
+      floatingTools: false,
       smartPunctuation: true,
       codeLineNumbers: true,
       tocDepth: 3,
