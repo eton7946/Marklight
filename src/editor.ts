@@ -41,6 +41,7 @@ import { blockPreview } from "./block-preview";
 import { emojiCompletion, languageCompletion } from "./completions";
 import { richCopy } from "./copy";
 import { displayOptions } from "./editor-options";
+import { type FloatingTools, floatingToolbar } from "./floating-tools";
 import { smartPunctuation } from "./smart-punctuation";
 import { imagePaste } from "./images";
 import {
@@ -122,6 +123,8 @@ export interface ViewModes {
   smartPunctuation: boolean;
   codeLineNumbers: boolean;
   tocDepth: number;
+  /** 選取時浮出的按鈕與空白行的「＋」；null 代表不顯示。 */
+  floating: FloatingTools | null;
 }
 
 const viewExtensions = (modes: ViewModes) => [
@@ -129,6 +132,7 @@ const viewExtensions = (modes: ViewModes) => [
   modes.typewriter ? typewriterMode : [],
   // 要排在自動配對括號之前，引號才不會先被補成一對直引號
   modes.smartPunctuation ? smartPunctuation : [],
+  modes.floating ? floatingToolbar(modes.floating) : [],
   displayOptions.of({ codeLineNumbers: modes.codeLineNumbers, tocDepth: modes.tocDepth }),
 ];
 

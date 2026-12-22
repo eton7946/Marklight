@@ -14,6 +14,10 @@ export interface Settings {
   customCss: string;
   focusMode: boolean;
   typewriterMode: boolean;
+  /** 上方工具列的第二列（按鈕）有沒有展開。 */
+  toolbarOpen: boolean;
+  /** 選取文字時浮出格式按鈕、空白行顯示「＋」。 */
+  floatingTools: boolean;
   /** 輸入時把直引號、連續減號、三個句點換成彎引號、破折號、刪節號。 */
   smartPunctuation: boolean;
   /** 程式碼區塊顯示行號（編輯區與匯出）。 */
@@ -52,6 +56,8 @@ export const defaultSettings = (): Settings => ({
   customCss: "",
   focusMode: false,
   typewriterMode: false,
+  toolbarOpen: true,
+  floatingTools: true,
   smartPunctuation: false,
   codeLineNumbers: false,
   tocDepth: 6,
@@ -82,6 +88,8 @@ export function mergeSettings(saved: unknown): Settings {
   if (typeof s.customCss === "string") settings.customCss = s.customCss;
   if (typeof s.focusMode === "boolean") settings.focusMode = s.focusMode;
   if (typeof s.typewriterMode === "boolean") settings.typewriterMode = s.typewriterMode;
+  if (typeof s.toolbarOpen === "boolean") settings.toolbarOpen = s.toolbarOpen;
+  if (typeof s.floatingTools === "boolean") settings.floatingTools = s.floatingTools;
   if (typeof s.smartPunctuation === "boolean") settings.smartPunctuation = s.smartPunctuation;
   if (typeof s.codeLineNumbers === "boolean") settings.codeLineNumbers = s.codeLineNumbers;
   if (typeof s.tocDepth === "number") settings.tocDepth = clampTocDepth(s.tocDepth);

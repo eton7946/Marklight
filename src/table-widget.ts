@@ -12,6 +12,7 @@ import {
 
 import type { MarkdownParser } from "@lezer/markdown";
 
+import { isWrapped, wrapsItself } from "./format";
 import { renderInline } from "./inline-render";
 import {
   type Align,
@@ -87,6 +88,70 @@ export function focusCell(
     return Boolean(cell);
   };
   if (!attempt()) requestAnimationFrame(attempt);
+}
+
+/** 正在編輯的儲存格；焦點不在表格裡時是 null。 */
+export const activeCell = (): HTMLElement | null =>
+  document.activeElement?.closest<HTMLElement>(".ml-table-grid th, .ml-table-grid td") ?? null;
+
+/** 選取儲存格裡第 `from` 到第 `to` 個字。 */
+function selectInCell(cell: HTMLElement, from: number, to: number) {
+  const range = document.createRange();
+  range.selectNodeContents(cell);
+  range.collapse(true);
+  // 編輯中的儲存格是純文字，但瀏覽器可能把它切成好幾個文字節點
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+  let passed = 0;
+  let started = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const { length } = node as Text;
+    if (!started && from <= passed + length) {
+      range.setStart(node, from - passed);
+      started = true;
+    }
+    if (to <= passed + length) {
+      range.setEnd(node, to - passed);
+      break;
+    }
+    passed += length;
+  }
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+/** 在正在編輯的儲存格裡切換行內格式，作用在儲存格自己的選取範圍。沒有在編輯儲存格時回傳 false。 */
+export function formatCell(open: string, close: string): boolean {
+  const cell = activeCell();
+  const selection = document.getSelection();
+  if (!cell || !selection?.rangeCount) return false;
+  const range = selection.getRangeAt(0);
+  if (!cell.contains(range.startContainer) || !cell.contains(range.endContainer)) return false;
+  const lead = document.createRange();
+  lead.selectNodeContents(cell);
+  lead.setEnd(range.startContainer, range.startOffset);
+  const from = lead.toString().length;
+  const inner = range.toString();
+  const to = from + inner.length;
+  const text = cell.textContent ?? "";
+
+  // 透過 insertText 改內容：瀏覽器會送出 input 事件，走和打字一樣的路徑寫回文件
+  const replace = (start: number, end: number, insert: string, selectFrom: number) => {
+    selectInCell(cell, start, end);
+    document.execCommand(insert === "" ? "delete" : "insertText", false, insert);
+    selectInCell(cell, selectFrom, selectFrom + inner.length);
+  };
+  if (isWrapped(text.slice(0, from), text.slice(to), open, close)) {
+    replace(from - open.length, to + close.length, inner, from - open.length);
+  } else if (wrapsItself(inner, open, close)) {
+    const bare = inner.slice(open.length, inner.length - close.length);
+    selectInCell(cell, from, to);
+    document.execCommand(bare === "" ? "delete" : "insertText", false, bare);
+    selectInCell(cell, from, from + bare.length);
+  } else {
+    replace(from, to, open + inner + close, from + open.length);
+  }
+  return true;
 }
 
 /** 離開表格，把游標放回編輯器，在表格的上方或下方。 */

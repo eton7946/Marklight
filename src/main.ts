@@ -29,10 +29,14 @@ import {
   stagePrint,
 } from "./export";
 import { FileTree, baseName, isWithin, rebasePath } from "./file-tree";
-import { formatCommands } from "./format";
+import type { EditorState } from "@codemirror/state";
+import { formatCommands, inlineMarks, setHeading } from "./format";
 import { insertImages } from "./images";
-import { type MenuItem, createMenuBar, showContextMenu } from "./menu";
+import { type MenuItem, showContextMenu } from "./menu";
 import { htmlToMarkdown, pastesAsPlainText } from "./paste";
+import type { FloatingContent } from "./floating-tools";
+import { type ActiveFormats, type InlineKind, activeFormats } from "./format-state";
+import type { IconName } from "./icons";
 import { effectiveKeys, findConflict, formatKey, keyFromEvent, withKey } from "./keys";
 import {
   classifyLink,
@@ -57,7 +61,8 @@ import {
   themeBase,
 } from "./themes";
 import { SearchPanel } from "./search-panel";
-import { insertTable } from "./table-widget";
+import { activeCell, formatCell, insertTable } from "./table-widget";
+import { type Tool, type ToolGroup, type Toolbar, createToolGroup, createToolbar } from "./toolbar";
 import { countWords, readingMinutes } from "./word-count";
 import { stepZoom, zoomLabel } from "./zoom";
 import type { Heading, LineEnding } from "./backend";
@@ -104,6 +109,10 @@ const doc = {
 const appWindow = getCurrentWindow();
 
 let mode: EditorMode = "live";
+/** 上方的工具列。編輯器比它先建立，所以在那之前是 null。 */
+let toolbar: Toolbar | null = null;
+/** 快捷鍵改過幾次。浮出的按鈕用它判斷提示文字要不要重建。 */
+let toolVersion = 0;
 const settings = loadSettings();
 
 const view = new EditorView({
@@ -144,7 +153,10 @@ function createState(text: string) {
     syntax: settings.syntax,
     view: viewModes(),
     onChange: onTextChanged,
-    onSelectionChange: showSelectionCount,
+    onSelectionChange: () => {
+      showSelectionCount();
+      toolbar?.update();
+    },
     keys: keyBindings(),
   });
 }
@@ -174,6 +186,7 @@ function appCommands(): AppCommand[] {
     { id: "focusMode", label: "專注模式", defaultKey: "F8", run: act(() => toggleView("focusMode")) },
     { id: "typewriterMode", label: "打字機模式", defaultKey: "F9", run: act(() => toggleView("typewriterMode")) },
     { id: "searchFiles", label: "在資料夾中搜尋", defaultKey: "Mod-Shift-f", run: act(focusSearch) },
+    { id: "toggleToolbar", label: "收合或展開工具列", defaultKey: "Mod-F1", run: act(() => setToolbarOpen(!settings.toolbarOpen)) },
     { id: "zoomIn", label: "放大", defaultKey: "Mod-Shift-=", run: act(() => setZoom(stepZoom(settings.zoom, 1))) },
     { id: "zoomOut", label: "縮小", defaultKey: "Mod-Shift--", run: act(() => setZoom(stepZoom(settings.zoom, -1))) },
     { id: "zoomReset", label: "實際大小", defaultKey: "Mod-Shift-9", run: act(() => setZoom(1)) },
@@ -202,6 +215,13 @@ function keyBindings(): KeyBinding[] {
     .map((c) => ({ key: keys.get(c.id)!, run: c.run }));
 }
 
+/** 快捷鍵改變後：換上新的按鍵，工具列上的提示也要跟著更新。 */
+function applyKeys() {
+  setKeys(view, keyBindings());
+  toolVersion++;
+  toolbar?.render();
+}
+
 // 焦點不在編輯區（例如剛在檔案樹點了東西）時，存檔、開檔這些應用程式層級的快捷鍵
 // 仍然要有作用。格式指令不算：那是對編輯區的選取範圍下的。
 document.addEventListener("keydown", (event) => {
@@ -228,6 +248,7 @@ function viewModes() {
     smartPunctuation: settings.smartPunctuation,
     codeLineNumbers: settings.codeLineNumbers,
     tocDepth: settings.tocDepth,
+    floating: settings.floatingTools ? { selectionBar, blankLine: blankLineButton } : null,
   };
 }
 
@@ -235,12 +256,14 @@ function toggleView(key: "focusMode" | "typewriterMode") {
   settings[key] = !settings[key];
   saveSettings(settings);
   setViewModes(view, viewModes());
+  toolbar?.update();
 }
 
 function toggleMode() {
   mode = mode === "live" ? "source" : "live";
   setEditorMode(view, mode);
   els.mode.textContent = mode === "live" ? "即時渲染" : "原始碼";
+  toolbar?.update();
 }
 
 const currentText = () => view.state.doc.toString();
@@ -443,6 +466,7 @@ function togglePane(pane: "preview" | "sidebar") {
   const hidden = els.workspace.classList.toggle(`hide-${pane}`);
   // 預覽關著的時候沒有產生 HTML，打開時補一次
   if (pane === "preview" && !hidden) void refreshAnalysis();
+  toolbar?.update();
 }
 
 // ---- 檔案操作 ------------------------------------------------------------
@@ -466,6 +490,7 @@ function loadIntoEditor(
 ) {
   Object.assign(doc, { path, lineEnding, bom, savedText: text });
   view.setState(createState(text));
+  toolbar?.update();
   fileTree.setActive(path);
   updateTitle();
   void refreshAnalysis();
@@ -784,7 +809,7 @@ function renameRecent(oldPath: string, newPath: string) {
   saveSettings(settings);
 }
 
-/** 「檔案」選單裡的最近開啟清單。 */
+/** 工具列「最近開啟」展開的清單。 */
 function recentItems(): MenuItem[] {
   const section = (title: string, paths: string[], open: (path: string) => void): MenuItem[] =>
     paths.length === 0
@@ -810,6 +835,9 @@ function recentItems(): MenuItem[] {
             };
           }),
         ];
+  if (settings.recentFiles.length + settings.recentFolders.length === 0) {
+    return [{ label: "還沒有開過檔案或資料夾", disabled: true }];
+  }
   return [
     ...section("最近開啟的檔案", settings.recentFiles, (path) => void openWithConfirm(path)),
     ...section("最近開啟的資料夾", settings.recentFolders, (path) => void openRecentFolder(path)),
@@ -1092,6 +1120,7 @@ $("setting-reload-themes").addEventListener("click", async () => {
 });
 
 const autoSaveBox = $<HTMLInputElement>("setting-autosave");
+const floatingBox = $<HTMLInputElement>("setting-floating-tools");
 const smartBox = $<HTMLInputElement>("setting-smart-punctuation");
 const lineNumberBox = $<HTMLInputElement>("setting-line-numbers");
 const tocDepthSelect = $<HTMLSelectElement>("setting-toc-depth");
@@ -1145,7 +1174,7 @@ function renderKeyList(notice?: { id: string; text: string }) {
 function applyKey(id: string, key: string) {
   settings.keys = withKey(appCommands(), settings.keys, id, key);
   saveSettings(settings);
-  setKeys(view, keyBindings());
+  applyKeys();
 }
 
 keyList.addEventListener("click", (event) => {
@@ -1161,7 +1190,7 @@ keyList.addEventListener("click", (event) => {
     }
     delete settings.keys[id];
     saveSettings(settings);
-    setKeys(view, keyBindings());
+    applyKeys();
     capturing = null;
   } else {
     capturing = capturing === id ? null : id;
@@ -1218,6 +1247,7 @@ function openSettings() {
   void refreshThemeList();
   cssInput.value = settings.customCss;
   autoSaveBox.checked = settings.autoSave;
+  floatingBox.checked = settings.floatingTools;
   smartBox.checked = settings.smartPunctuation;
   lineNumberBox.checked = settings.codeLineNumbers;
   tocDepthSelect.value = String(settings.tocDepth);
@@ -1235,7 +1265,8 @@ settingsDialog.addEventListener("change", (event) => {
   } else if (target === cssInput) {
     settings.customCss = cssInput.value;
     applyAppearance();
-  } else if (target === smartBox || target === lineNumberBox || target === tocDepthSelect) {
+  } else if ([floatingBox, smartBox, lineNumberBox, tocDepthSelect].includes(target as never)) {
+    settings.floatingTools = floatingBox.checked;
     settings.smartPunctuation = smartBox.checked;
     settings.codeLineNumbers = lineNumberBox.checked;
     settings.tocDepth = clampTocDepth(Number(tocDepthSelect.value));
@@ -1264,25 +1295,26 @@ window.addEventListener("storage", (event) => {
   if (event.key !== SETTINGS_KEY) return;
   const incoming = loadSettings();
   // 這幾項是各個視窗自己的狀態，不跟著別的視窗變
-  const { folder, focusMode, typewriterMode, zoom } = settings;
-  Object.assign(settings, incoming, { folder, focusMode, typewriterMode, zoom });
+  const { folder, focusMode, typewriterMode, zoom, toolbarOpen } = settings;
+  Object.assign(settings, incoming, { folder, focusMode, typewriterMode, zoom, toolbarOpen });
   void loadTheme();
   setSyntaxSettings(view, settings.syntax);
   setViewModes(view, viewModes());
-  setKeys(view, keyBindings());
+  applyKeys();
   void refreshAnalysis();
 });
 
 // ---- 事件繫結 ------------------------------------------------------------
 
-// ---- 選單列與右鍵選單 ----------------------------------------------------
+// ---- 工具列、浮出的按鈕與右鍵選單 ----------------------------------------------------
 
 /** 剪貼簿的內容貼進編輯區。`plain` 為 true 時不轉換格式。 */
 async function pasteFromClipboard(plain: boolean) {
-  view.focus();
+  const cell = activeCell();
+  if (!cell) view.focus();
   try {
     let text: string | null = null;
-    if (!plain && !pastesAsPlainText(view.state) && navigator.clipboard.read) {
+    if (!plain && !cell && !pastesAsPlainText(view.state) && navigator.clipboard.read) {
       for (const item of await navigator.clipboard.read()) {
         if (item.types.includes("text/html")) {
           text = htmlToMarkdown(await (await item.getType("text/html")).text());
@@ -1293,7 +1325,10 @@ async function pasteFromClipboard(plain: boolean) {
       }
     }
     text ??= await navigator.clipboard.readText();
-    if (text) {
+    if (text && cell) {
+      // 儲存格只能有一行純文字
+      document.execCommand("insertText", false, text.replace(/\r?\n/g, " "));
+    } else if (text) {
       view.dispatch(view.state.replaceSelection(text), {
         scrollIntoView: true,
         userEvent: "input.paste",
@@ -1362,77 +1397,356 @@ const clipboardItems = (): MenuItem[] => [
   builtin("pastePlain", "貼上純文字", "Mod-Shift-v", () => pasteFromClipboard(true)),
 ];
 
-const menuBar = createMenuBar(
-  $("menubar"),
-  [
+/** 選單關掉後把焦點還給編輯區；對話框開著、或正在編輯表格儲存格時不搶。 */
+function focusEditor() {
+  if (!document.querySelector("dialog[open]") && !activeCell()) view.focus();
+}
+
+/** 從工具列執行：把焦點留在編輯區（或正在編輯的儲存格），做完更新按鈕狀態。 */
+function runTool(run: () => unknown) {
+  if (!activeCell()) view.focus();
+  void run();
+  toolbar?.update();
+}
+
+let formatsState: EditorState | null = null;
+let formats: ActiveFormats;
+/** 目前套用的格式。同一個狀態只算一次，每個按鈕都會來問。 */
+function currentFormats(): ActiveFormats {
+  if (formatsState !== view.state) {
+    formatsState = view.state;
+    formats = activeFormats(view.state);
+  }
+  return formats;
+}
+
+const inCell = () => activeCell() !== null;
+
+/** 把指令表裡的指令變成工具列按鈕；提示裡的快捷鍵是目前生效的按鍵。 */
+function commandTool(id: string, icon: IconName | undefined, extra: Partial<Tool> = {}): Tool {
+  const [item] = commandItems([id]);
+  const command = appCommands().find((c) => c.id === id)!;
+  return {
+    id,
+    icon,
+    label: item.label!,
+    hint: item.hint,
+    run: () => runTool(() => command.run?.(view)),
+    ...extra,
+  };
+}
+
+function builtinTool(item: MenuItem, icon: IconName, run: () => unknown, extra: Partial<Tool> = {}): Tool {
+  return { id: item.id!, icon, label: item.label!, hint: item.hint, run: () => runTool(run), ...extra };
+}
+
+const inlineTools = (): Tool[] =>
+  (["bold", "italic", "underline", "strikethrough", "inlineCode"] as const).map((kind) => {
+    const tool = commandTool(kind, kind, { pressed: () => !inCell() && currentFormats()[kind] });
+    // 正在編輯表格儲存格時，作用在儲存格裡選取的文字
+    const { run } = tool;
+    return { ...tool, run: () => (inCell() ? formatCell(...inlineMarks[kind]) : run?.()) };
+  });
+
+/** 作用在整段的按鈕：表格儲存格裡放不了標題、清單或另一個區塊，所以在那裡停用。 */
+const blockTool = (id: string, icon: IconName, extra: Partial<Tool> = {}) =>
+  commandTool(id, icon, { disabled: inCell, ...extra });
+
+const linkTool = (extra?: Partial<Tool>) => blockTool("link", "link", extra);
+const imageTool = () => blockTool("image", "image", { text: "圖片" });
+const tableTool = () =>
+  builtinTool({ id: "insertTable", label: "插入表格", hint: formatKey("Mod-t", isMac) }, "insertTable", insertTableHere, {
+    text: "表格",
+    disabled: inCell,
+  });
+
+const styleName = (level: number) => (level === 0 ? "內文" : `標題 ${level}`);
+
+/** 套用標題層級。已經是那一級就不動（快捷鍵再按一次則是取消，和 Typora 相同）。 */
+function applyHeading(level: number) {
+  if (currentFormats().heading !== level) setHeading(level)(view);
+}
+
+function styleItems(): MenuItem[] {
+  const { heading } = currentFormats();
+  const levels = [0, 1, 2, 3, 4, 5, 6];
+  const items = commandItems(levels.map((level) => (level === 0 ? "paragraph" : `heading${level}`)));
+  return [
+    ...items.map((item, level) => ({
+      ...item,
+      label: styleName(level),
+      checked: level === heading,
+      className: `style-${level}`,
+      run: () => runTool(() => applyHeading(level)),
+    })),
+    ...commandItems(["-", "headingUp", "headingDown"]),
+  ];
+}
+
+/** 空白行的「＋」展開的內容。 */
+function insertItems(): MenuItem[] {
+  const icons: [string, IconName, string][] = [
+    ["image", "image", "圖片"],
+    ["codeBlock", "codeBlock", "程式碼"],
+    ["mathBlock", "mathBlock", "公式"],
+    ["bulletList", "bulletList", "無序清單"],
+    ["orderedList", "orderedList", "有序清單"],
+    ["taskList", "taskList", "任務清單"],
+    ["quote", "quote", "引用"],
+  ];
+  const commands = commandItems(icons.map(([id]) => id)).map((item, index) => ({
+    ...item,
+    icon: icons[index][1],
+    label: icons[index][2],
+  }));
+  const table = { ...builtin("insertTable", "表格", "Mod-t", insertTableHere), icon: "insertTable" as const };
+  const rule = { ...builtin("horizontalRule", "分隔線", "", insertHorizontalRule), icon: "horizontalRule" as const };
+  return [commands[0], table, ...commands.slice(1, 3), rule, ...commands.slice(3)];
+}
+
+const TOOL_GROUPS: Record<string, () => ToolGroup[]> = {
+  file: () => [
     {
-      label: "檔案",
-      items: () => [
-        ...commandItems(["new", "newWindow", "open", "openFolder", "-", "save", "saveAs", "-", "exportHtml", "exportPdf", "exportImage"]),
-        { heading: true, label: "匯出為其他格式（需要 Pandoc）" },
-        ...commandItems([...PANDOC_FORMATS.map((f) => `export-${f.format}`), "-"]),
-        { id: "settings", label: "偏好設定…", run: openSettings },
-        ...(settings.recentFiles.length + settings.recentFolders.length > 0
-          ? [{ separator: true } as MenuItem, ...recentItems()]
-          : []),
+      tools: [
+        commandTool("new", "new", { text: "新增文件" }),
+        commandTool("newWindow", "newWindow", { text: "新增視窗" }),
+        commandTool("open", "open", { text: "開啟檔案" }),
+        commandTool("openFolder", "folder", { text: "開啟資料夾" }),
+        {
+          id: "recentMenu",
+          label: "最近開啟的檔案與資料夾",
+          icon: "recent",
+          text: "最近開啟",
+          menu: { items: recentItems, closed: focusEditor },
+        },
       ],
     },
+    { tools: [commandTool("saveAs", "saveAs", { text: "另存新檔" })] },
     {
-      label: "編輯",
-      items: () => [
-        builtin("undo", "復原", "Mod-z", () => undo(view)),
-        builtin("redo", "重做", isMac ? "Mod-Shift-z" : "Mod-y", () => redo(view)),
-        { separator: true },
-        ...clipboardItems(),
-        ...commandItems(["copyHtmlSource"]),
-        { separator: true },
-        builtin("selectAll", "全選", "Mod-a", () => selectAll(view)),
-        builtin("find", "尋找與取代", "Mod-f", () => openSearchPanel(view)),
-        ...commandItems(["searchFiles"]),
-      ],
-    },
-    {
-      label: "段落",
-      items: () => [
-        ...commandItems([
-          "heading1", "heading2", "heading3", "heading4", "heading5", "heading6", "paragraph",
-          "-", "headingUp", "headingDown",
-          "-", "quote", "orderedList", "bulletList", "taskList",
-          "-", "codeBlock", "mathBlock",
-        ]),
-        builtin("insertTable", "表格", "Mod-t", insertTableHere),
-        builtin("horizontalRule", "分隔線", "", insertHorizontalRule),
-      ],
-    },
-    {
-      label: "格式",
-      items: () =>
-        commandItems(["bold", "italic", "underline", "strikethrough", "inlineCode", "-", "link", "image"]),
-    },
-    {
-      label: "檢視",
-      items: () =>
-        commandItems(
-          [
-            "toggleMode", "-", "toggleSidebar", "togglePreview", "-", "focusMode", "typewriterMode",
-            "-", "zoomIn", "zoomOut", "zoomReset",
-          ],
-          {
-            toggleMode: mode === "source",
-            toggleSidebar: !els.workspace.classList.contains("hide-sidebar"),
-            togglePreview: !els.workspace.classList.contains("hide-preview"),
-            focusMode: settings.focusMode,
-            typewriterMode: settings.typewriterMode,
+      label: "匯出",
+      tools: [
+        commandTool("exportPdf", "pdf", { text: "PDF" }),
+        commandTool("exportHtml", "html", { text: "HTML" }),
+        commandTool("exportImage", "image", { text: "圖片" }),
+        commandTool("export-docx", "word", { text: "Word", label: "匯出 Word（需要 Pandoc）" }),
+        {
+          id: "exportMenu",
+          label: "匯出為其他格式（需要 Pandoc）",
+          icon: "more",
+          text: "其他格式",
+          menu: {
+            items: () =>
+              commandItems(PANDOC_FORMATS.filter((f) => f.format !== "docx").map((f) => `export-${f.format}`)),
+            closed: focusEditor,
           },
-        ),
+        },
+      ],
     },
   ],
-  // 選單關掉後把焦點還給編輯區（對話框開著時不搶）
-  () => {
-    if (!document.querySelector("dialog[open]")) view.focus();
+  home: () => [
+    {
+      tools: [
+        {
+          id: "style",
+          label: "段落樣式",
+          text: () => styleName(inCell() ? 0 : currentFormats().heading),
+          className: "tool-select",
+          disabled: inCell,
+          menu: { items: styleItems, className: "style-menu", closed: focusEditor },
+        },
+      ],
+    },
+    { tools: [...inlineTools(), linkTool()] },
+    {
+      tools: [
+        blockTool("bulletList", "bulletList", { pressed: () => !inCell() && currentFormats().bullet }),
+        blockTool("orderedList", "orderedList", { pressed: () => !inCell() && currentFormats().ordered }),
+        blockTool("taskList", "taskList", { pressed: () => !inCell() && currentFormats().task }),
+        blockTool("quote", "quote", { pressed: () => !inCell() && currentFormats().quote }),
+      ],
+    },
+    { tools: [imageTool(), tableTool(), blockTool("codeBlock", "codeBlock", { text: "程式碼" })] },
+    {
+      tools: [
+        builtinTool(clipboardItems()[0], "cut", () => document.execCommand("cut")),
+        builtinTool(clipboardItems()[1], "copy", () => document.execCommand("copy")),
+        builtinTool(clipboardItems()[2], "paste", () => pasteFromClipboard(false)),
+        {
+          id: "clipboardMenu",
+          label: "其他剪貼簿操作",
+          menu: {
+            items: () => [
+              clipboardItems()[3],
+              ...commandItems(["copyHtmlSource"]),
+              { separator: true },
+              builtin("selectAll", "全選", "Mod-a", () => selectAll(view)),
+            ],
+            closed: focusEditor,
+          },
+        },
+      ],
+    },
+    {
+      tools: [
+        builtinTool({ id: "find", label: "尋找與取代", hint: formatKey("Mod-f", isMac) }, "find", () => openSearchPanel(view), {
+          text: "尋找與取代",
+        }),
+        commandTool("searchFiles", "searchFiles", { text: "在資料夾中搜尋" }),
+      ],
+    },
+  ],
+  insert: () => [
+    { tools: [linkTool({ text: "連結" }), imageTool(), tableTool()] },
+    {
+      tools: [
+        blockTool("codeBlock", "codeBlock", { text: "程式碼區塊" }),
+        blockTool("mathBlock", "mathBlock", { text: "公式區塊" }),
+        builtinTool({ id: "horizontalRule", label: "插入分隔線" }, "horizontalRule", insertHorizontalRule, {
+          text: "分隔線",
+          disabled: inCell,
+        }),
+      ],
+    },
+  ],
+  view: () => [
+    {
+      tools: [
+        commandTool("toggleSidebar", "sidebar", {
+          text: "側欄",
+          pressed: () => !els.workspace.classList.contains("hide-sidebar"),
+        }),
+        commandTool("togglePreview", "preview", {
+          text: "預覽",
+          pressed: () => !els.workspace.classList.contains("hide-preview"),
+        }),
+      ],
+    },
+    {
+      tools: [
+        commandTool("toggleMode", "source", { text: "原始碼模式", pressed: () => mode === "source" }),
+        commandTool("focusMode", "focusMode", { text: "專注模式", pressed: () => settings.focusMode }),
+        commandTool("typewriterMode", "typewriterMode", {
+          text: "打字機模式",
+          pressed: () => settings.typewriterMode,
+        }),
+      ],
+    },
+    {
+      tools: [
+        commandTool("zoomOut", "zoomOut", { text: "縮小" }),
+        commandTool("zoomReset", "zoomReset", { text: "實際大小" }),
+        commandTool("zoomIn", "zoomIn", { text: "放大" }),
+      ],
+    },
+  ],
+};
+
+function setToolbarOpen(open: boolean) {
+  settings.toolbarOpen = open;
+  saveSettings(settings);
+  toolbar?.render();
+}
+
+toolbar = createToolbar({
+  container: $("toolbar"),
+  quick: () => [
+    commandTool("save", "save"),
+    builtinTool({ id: "undo", label: "復原", hint: formatKey("Mod-z", isMac) }, "undo", () => undo(view)),
+    builtinTool(
+      { id: "redo", label: "重做", hint: formatKey(isMac ? "Mod-Shift-z" : "Mod-y", isMac) },
+      "redo",
+      () => redo(view),
+    ),
+  ],
+  tabs: [
+    { id: "file", label: "檔案", groups: TOOL_GROUPS.file },
+    { id: "home", label: "常用", groups: TOOL_GROUPS.home },
+    { id: "insert", label: "插入", groups: TOOL_GROUPS.insert },
+    { id: "view", label: "檢視", groups: TOOL_GROUPS.view },
+  ],
+  initialTab: "home",
+  end: () => [{ id: "settings", label: "偏好設定", icon: "settings", run: openSettings }],
+  isOpen: () => settings.toolbarOpen,
+  setOpen: (open) => {
+    if (open === settings.toolbarOpen) return;
+    settings.toolbarOpen = open;
+    saveSettings(settings);
   },
+  foldHint: () => commandItems(["toggleToolbar"])[0].hint ?? "",
+});
+
+// 進出表格儲存格時編輯器的選取範圍不變，按鈕能不能用要另外更新
+for (const type of ["focusin", "focusout"] as const) {
+  els.editor.addEventListener(type, () => requestAnimationFrame(() => toolbar?.update()));
+}
+
+// 儲存格裡的格式快捷鍵：編輯器收不到，瀏覽器內建的 Ctrl+B 又會塞進 HTML，所以在這裡接手
+els.editor.addEventListener(
+  "keydown",
+  (event) => {
+    if (!inCell()) return;
+    const key = keyFromEvent(event, isMac);
+    const keys = effectiveKeys(appCommands(), settings.keys);
+    const kind = (Object.keys(inlineMarks) as InlineKind[]).find((id) => key && keys.get(id) === key);
+    if (!kind) return;
+    event.preventDefault();
+    event.stopPropagation();
+    formatCell(...inlineMarks[kind]);
+  },
+  true,
 );
-void menuBar;
+
+/** 內容會變的一排浮出按鈕：狀態每次更新，快捷鍵改過之後整排重建。 */
+function floatingGroup(tools: () => Tool[], role: string, label: string): FloatingContent {
+  const dom = document.createElement("div");
+  dom.setAttribute("role", role);
+  dom.setAttribute("aria-label", label);
+  dom.addEventListener("mousedown", (event) => event.preventDefault());
+  let version = -1;
+  let views: ReturnType<typeof createToolGroup>["tools"] = [];
+  const update = () => {
+    if (version !== toolVersion) {
+      version = toolVersion;
+      const group = createToolGroup({ tools: tools() });
+      views = group.tools;
+      dom.replaceChildren(...views.map((tool) => tool.dom));
+      return;
+    }
+    views.forEach((tool) => tool.update());
+  };
+  update();
+  return { dom, update };
+}
+
+function selectionBar(): FloatingContent {
+  const heading = (level: number) =>
+    commandTool(level === 0 ? "paragraph" : `heading${level}`, undefined, {
+      label: styleName(level),
+      text: level === 0 ? "內文" : `H${level}`,
+      pressed: () => currentFormats().heading === level,
+      run: () => runTool(() => applyHeading(level)),
+    });
+  return floatingGroup(
+    () => [...[0, 1, 2, 3].map(heading), ...inlineTools(), linkTool()],
+    "toolbar",
+    "文字格式",
+  );
+}
+
+function blankLineButton(): FloatingContent {
+  return floatingGroup(
+    () => [
+      {
+        id: "insertHere",
+        label: "插入",
+        icon: "plus",
+        menu: { items: insertItems, className: "insert-menu", columns: 5, closed: focusEditor },
+      },
+    ],
+    "group",
+    "插入",
+  );
+}
 
 // 右鍵選單。輸入欄位保留系統原生的選單；其餘地方不顯示 WebView 內建的（重新整理、檢查等）。
 document.addEventListener("contextmenu", (event) => {

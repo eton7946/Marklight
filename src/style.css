@@ -110,21 +110,14 @@ body {
   flex: 1;
 }
 
-#menubar,
 #status {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 16px;
   padding: 4px 8px;
   background: var(--bg-soft);
-  border-bottom: 1px solid var(--border);
   user-select: none;
-}
-
-#status {
-  gap: 16px;
   border-top: 1px solid var(--border);
-  border-bottom: 0;
   color: var(--fg-soft);
   font-size: 12px;
 }
@@ -146,52 +139,6 @@ button:hover {
 button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-
-/* 工具列的下拉選單 */
-.menu {
-  position: relative;
-}
-
-.menu summary {
-  list-style: none;
-  padding: 3px 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.menu summary::-webkit-details-marker {
-  display: none;
-}
-
-.menu summary::after {
-  content: " ▾";
-  color: var(--fg-soft);
-}
-
-.menu summary:hover,
-.menu[open] summary {
-  background: var(--border);
-}
-
-.menu-items {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 10;
-  display: grid;
-  min-width: 160px;
-  padding: 4px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.15);
-}
-
-.menu-items button {
-  text-align: left;
-  white-space: nowrap;
 }
 
 /* 列印（匯出 PDF）：只印 #print-root，其餘介面全部隱藏 */
@@ -489,19 +436,262 @@ body.tree-dragging * {
   outline: none;
 }
 
-/* 選單列 */
-#menubar {
-  gap: 0;
-  padding: 2px 6px;
+/* 工具列：第一列是分頁，第二列是目前分頁的按鈕 */
+#toolbar {
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
 }
 
-.menubar-button {
-  padding: 3px 12px;
+.icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-bold {
+  stroke-width: 2;
+}
+
+.icon-more {
+  stroke-width: 2.5;
+}
+
+.tool-top {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+}
+
+.tool-tabs {
+  display: flex;
+}
+
+.tool-tab {
+  height: 30px;
+  padding: 2px 14px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--fg-soft);
+}
+
+.tool-tab:hover {
+  background: none;
+  color: var(--fg);
+}
+
+.tool-tab[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.tool-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 3px;
+  padding: 3px 2px;
+  border-top: 1px solid var(--border);
+}
+
+.tool-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 6px;
+  border-right: 1px solid var(--border);
+}
+
+.tool-group:last-child {
+  border-right: 0;
+}
+
+.tool-top .tool-group:first-child {
+  padding-left: 0;
+}
+
+.tool-group-label {
+  padding: 0 4px;
+  color: var(--fg-soft);
+  font-size: 12px;
+}
+
+.tool {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
   border-radius: 5px;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
-.menubar-button[aria-expanded="true"] {
+.tool-top .tool {
+  height: 26px;
+}
+
+.tool[aria-pressed="true"] {
   background: var(--border);
+  background: color-mix(in srgb, var(--accent) 17%, transparent);
+  color: var(--accent);
+}
+
+.tool[aria-expanded="true"] {
+  background: var(--border);
+}
+
+.tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tool:disabled:hover {
+  background: none;
+}
+
+/* 只有箭頭的按鈕（其他剪貼簿操作） */
+.tool[data-action="clipboardMenu"] {
+  min-width: 18px;
+  padding: 0 3px;
+}
+
+/* 段落樣式的下拉 */
+.tool-select {
+  justify-content: space-between;
+  width: 92px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+}
+
+/* 視窗窄的時候，常用分頁只留圖示，盡量維持一列 */
+@media (max-width: 1020px) {
+  [data-panel="home"] .tool:not(.tool-select) .tool-text {
+    display: none;
+  }
+}
+
+.context-menu.style-menu {
+  min-width: 220px;
+}
+
+.style-1 .menu-label { font-size: 20px; font-weight: 700; }
+.style-2 .menu-label { font-size: 18px; font-weight: 700; }
+.style-3 .menu-label { font-size: 16px; font-weight: 700; }
+.style-4 .menu-label { font-size: 14px; font-weight: 700; }
+.style-5 .menu-label { font-size: 13px; font-weight: 700; }
+.style-6 .menu-label { font-size: 12px; font-weight: 700; }
+
+.style-1 .menu-label,
+.style-2 .menu-label,
+.style-3 .menu-label {
+  line-height: 1.3;
+}
+
+/* 選取文字時浮出的格式按鈕 */
+.cm-tooltip.ml-selection-bar {
+  z-index: 20;
+  display: flex;
+  gap: 1px;
+  margin-bottom: 5px;
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.16);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  user-select: none;
+}
+
+.ml-selection-bar .tool-text {
+  font-weight: 600;
+}
+
+/* 標題層級和文字格式之間的分隔線 */
+.ml-selection-bar [data-action="heading3"] {
+  margin-right: 9px;
+}
+
+.ml-selection-bar [data-action="heading3"]::after {
+  content: "";
+  position: relative;
+  left: 11px;
+  width: 1px;
+  height: 18px;
+  margin-left: -6px;
+  background: var(--border);
+}
+
+/* 空白行左邊的「＋」 */
+.cm-tooltip.ml-blank-line {
+  z-index: 20;
+  background: none;
+  border: 0;
+}
+
+.ml-blank-line .tool {
+  min-width: 26px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--fg-soft);
+}
+
+.ml-blank-line .tool:hover,
+.ml-blank-line .tool[aria-expanded="true"] {
+  background: var(--bg-soft);
+  color: var(--accent);
+}
+
+/* 只有圖示的「＋」不需要展開箭頭 */
+.ml-blank-line .icon-down {
+  display: none;
+}
+
+/* 編輯區沒有焦點時收起來；「＋」只在即時渲染模式出現，原始碼模式的左邊是行號 */
+.cm-editor:not(.cm-focused) .ml-selection-bar,
+.cm-editor:not(.cm-focused) .ml-blank-line,
+.cm-editor:not(.ml-live) .ml-blank-line {
+  display: none;
+}
+
+/* 「＋」展開的格子 */
+.insert-menu {
+  width: 440px;
+  max-width: calc(100vw - 8px);
+  gap: 2px;
+  padding: 6px;
+}
+
+.insert-menu .menu-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  height: 56px;
+  padding: 0;
+}
+
+.insert-menu .menu-check {
+  display: grid;
+  color: var(--fg);
+}
+
+.insert-menu .menu-hint {
+  display: none;
 }
 
 .menu-row {
