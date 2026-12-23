@@ -43,6 +43,28 @@ describe("createTool", () => {
   });
 });
 
+describe("展開的選單放在哪裡", () => {
+  /** 按鈕在 `top` 的位置、選單高 `height` 時，選單的上緣。視窗高度是 jsdom 的 768。 */
+  function menuTop(top: number, height: number): number {
+    const tool = createTool({ id: "m", label: "更多", menu: { items: () => [{ label: "甲" }] } });
+    document.body.append(tool.dom);
+    const measure = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this === tool.dom ? new DOMRect(10, top, 30, 26) : new DOMRect(0, 0, 200, height);
+    });
+    tool.dom.click();
+    measure.mockRestore();
+    return parseFloat(document.querySelector<HTMLElement>(".context-menu")!.style.top);
+  }
+
+  it("平常在按鈕下方；下面放不下就到上方；兩邊都放不下才貼齊視窗底部", () => {
+    expect(menuTop(30, 300)).toBe(60);
+    closeMenus();
+    expect(menuTop(700, 300)).toBe(396);
+    closeMenus();
+    expect(menuTop(400, 600)).toBe(164);
+  });
+});
+
 describe("createToolbar", () => {
   function setup(open = true) {
     const container = document.createElement("header");
