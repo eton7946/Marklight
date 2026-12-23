@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::DocumentError;
 
-/// 交給 Pandoc 的輸入格式：GFM 加上公式、註腳、front matter、emoji 短代碼，
+/// 交給 Pandoc 的輸入格式：GFM 加上公式、註腳、front matter、emoji 短代碼與上下標，
 /// 和編輯器認得的語法對齊。
-const INPUT_FORMAT: &str = "gfm+tex_math_dollars+footnotes+yaml_metadata_block+emoji";
+const INPUT_FORMAT: &str =
+    "gfm+tex_math_dollars+footnotes+yaml_metadata_block+emoji+superscript+subscript";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,6 +86,7 @@ pub fn export(
     output: impl AsRef<Path>,
     resource_dir: Option<&Path>,
 ) -> Result<(), DocumentError> {
+    let markdown = crate::render::escape_accidental_scripts(markdown);
     let mut cmd = command(program.as_ref());
     cmd.arg("--from")
         .arg(INPUT_FORMAT)
@@ -198,6 +200,22 @@ mod tests {
         let rtf = dir.path().join("out.rtf");
         export("pandoc", SAMPLE, Format::Rtf, &rtf, None).unwrap();
         assert!(fs::read_to_string(&rtf).unwrap().starts_with("{\\rtf1"));
+    }
+
+    #[test]
+    fn scripts_follow_the_editor() {
+        if !pandoc_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.tex");
+        let markdown = "H~2~O 與 x^2^\n\n範圍 3~5 和 6~8\n";
+        export("pandoc", markdown, Format::Latex, &out, None).unwrap();
+        let text = fs::read_to_string(&out).unwrap();
+        assert!(text.contains("H\\textsubscript{2}O"));
+        assert!(text.contains("x\\textsuperscript{2}"));
+        // 範圍不是下標
+        assert_eq!(text.matches("\\textsubscript{").count(), 1);
     }
 
     #[test]
