@@ -1378,6 +1378,20 @@ try {
     ["圖片", "表格", "程式碼", "公式", "分隔線", "無序清單", "有序清單", "任務清單", "引用"],
   );
   await shot("24-insert-menu");
+  // 這一行在視窗最底部時，選單改放到上方，不蓋住「＋」與正在編輯的那一行
+  await page.keyboard.press("Escape");
+  const tallSize = page.viewportSize();
+  await page.setViewportSize({ width: 1100, height: Math.round(plusBox.y + plusBox.height + 50) });
+  await page.locator(".cm-scroller").evaluate((el) => (el.scrollTop = 0));
+  await page.waitForTimeout(150);
+  await plus.locator("button").click();
+  const lowPlus = await plus.boundingBox();
+  const lowMenu = await page.locator(".insert-menu").boundingBox();
+  assert.ok(lowMenu.y + lowMenu.height <= lowPlus.y, `選單在上方（${lowMenu.y + lowMenu.height} ≤ ${lowPlus.y}）`);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize(tallSize);
+  await page.waitForTimeout(150);
+  await plus.locator("button").click();
   // 排成格子：往下是跳一整列
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowDown");

@@ -119,6 +119,16 @@ function place(popup: HTMLElement, x: number, y: number) {
   popup.style.top = `${Math.max(0, Math.min(y, window.innerHeight - height - 4))}px`;
 }
 
+/** 把選單放在按鈕下方；下面放不下時改放到上方，不要蓋住按鈕和它旁邊的內容。 */
+function placeByAnchor(popup: HTMLElement, anchor: HTMLElement) {
+  const GAP = 4;
+  const rect = anchor.getBoundingClientRect();
+  const { height } = popup.getBoundingClientRect();
+  const above = rect.top - GAP - height;
+  const fitsBelow = rect.bottom + GAP + height <= window.innerHeight - GAP;
+  place(popup, rect.left, fitsBelow || above < 0 ? rect.bottom + GAP : above);
+}
+
 /** 在指定位置顯示選單。 */
 function showPopup(
   x: number,
@@ -218,13 +228,12 @@ export function toggleMenu(
     closeMenus();
     return;
   }
-  const rect = anchor.getBoundingClientRect();
-  const popup = showPopup(rect.left, rect.bottom + 4, items, options.closed, options.className);
+  const popup = showPopup(0, 0, items, options.closed, options.className);
   if (options.columns) {
     columns = options.columns;
     popup.style.gridTemplateColumns = `repeat(${columns}, 1fr)`;
-    place(popup, rect.left, rect.bottom + 4);
   }
+  placeByAnchor(popup, anchor);
   openAnchor = anchor;
   anchor.setAttribute("aria-expanded", "true");
 }

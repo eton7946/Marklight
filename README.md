@@ -39,6 +39,7 @@
 
 ## 文件
 
+- [操作手冊](docs/manual.md)
 - [開發計劃](docs/plan.md)
 - [功能對照表](docs/feature-matrix.md)
 - [發佈流程](docs/release.md)
