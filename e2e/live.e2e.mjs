@@ -238,6 +238,13 @@ await page.addInitScript(({ text, coreHtml }) => {
           return JSON.parse(localStorage.getItem("e2e.draft") ?? "null");
         case "save_document":
           window.__saveCount++;
+          // 測試存檔很慢的情況：等到 __finishSave 被呼叫才寫完（帶參數代表寫入失敗）
+          if (window.__holdSave) {
+            window.__holdSave = false;
+            const error = await new Promise((done) => (window.__finishSave = done));
+            if (error) throw error;
+          }
+          if (window.__saveError) throw window.__saveError;
           window.__saved = args.document.text;
           window.__savedPath = args.path;
           return null;
@@ -1964,6 +1971,111 @@ try {
   await page.locator("#setting-line-numbers").uncheck();
   await page.locator("#settings menu button").click();
   await page.evaluate(() => (window.__saveAnswer = undefined));
+
+  // ---- 存檔失敗、存檔途中換文件：內容不能遺失，也不能寫到別的檔案 ----
+  const setAutosave = async (on) => {
+    await runTool("settings");
+    await page.locator("#setting-autosave").setChecked(on);
+    await page.locator("#settings menu button").click();
+  };
+  const typeAtEnd = async (text) => {
+    await page.locator(".cm-content").focus();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type(text);
+  };
+  const openFromTree = async (name) => {
+    await page.locator(".tree-file", { hasText: name }).click();
+    await page.waitForFunction((n) => document.title.startsWith(n), name);
+  };
+  /** 讓下一次存檔停在半路，回傳時存檔已經開始。 */
+  const startSlowSave = async () => {
+    await page.evaluate(() => {
+      window.__finishSave = null;
+      window.__holdSave = true;
+    });
+    await page.keyboard.press("Control+s");
+    await page.waitForFunction(() => window.__finishSave !== null);
+  };
+  /** 讓停在半路的存檔結束，並等介面處理完結果。 */
+  const finishSave = (error = null) =>
+    page.evaluate(async (e) => {
+      window.__finishSave(e);
+      await new Promise((r) => setTimeout(r, 100));
+    }, error);
+
+  // 自動儲存失敗：改寫草稿，當機時才救得回來
+  await openFromTree("網頁語法.md");
+  await setAutosave(true);
+  await page.evaluate(() => {
+    window.__drafts = [];
+    window.__saveError = "磁碟已滿";
+  });
+  await typeAtEnd("存不進去的字");
+  await page.waitForFunction(() => window.__drafts.length === 1, null, { timeout: 5000 });
+  const failedDraft = await page.evaluate(() => window.__drafts[0]);
+  assert.equal(failedDraft.path, "/notes/網頁語法.md");
+  assert.ok(failedDraft.text.includes("存不進去的字"), "自動儲存失敗的內容寫成草稿");
+  assert.equal(await page.locator("#status-message").innerText(), "自動儲存失敗：磁碟已滿");
+  assert.ok((await page.title()).startsWith("●"), "沒存成功，仍標示為未儲存");
+  // 之後存得進去了：草稿清掉
+  await page.evaluate(() => {
+    window.__saveError = null;
+    window.__draftCleared = 0;
+  });
+  await typeAtEnd("，又可以存了");
+  await page.waitForFunction(() => window.__draftCleared >= 1, null, { timeout: 5000 });
+  assert.ok((await page.evaluate(() => window.__saved)).includes("存不進去的字，又可以存了"));
+
+  // 自動儲存還沒寫完就換文件，後來寫入失敗：不能替新文件留草稿
+  await page.evaluate(() => {
+    window.__drafts = [];
+    window.__finishSave = null;
+    window.__holdSave = true;
+  });
+  await typeAtEnd("放棄的字");
+  await page.waitForFunction(() => window.__finishSave !== null, null, { timeout: 5000 });
+  await openFromTree("sample.md");
+  await finishSave("磁碟已滿");
+  assert.deepEqual(await page.evaluate(() => window.__drafts), [], "換掉的文件不留草稿");
+  assert.equal(await page.locator("#status-message").innerText(), "", "前一份的錯誤不顯示在新文件");
+  await setAutosave(false);
+
+  // 存檔還沒寫完就換文件：新文件的路徑與內容都不受影響
+  await openFromTree("網頁語法.md");
+  await typeAtEnd("換文件前的字");
+  await startSlowSave();
+  await openFromTree("sample.md");
+  await page.evaluate(() => (window.__draftCleared = 0));
+  await finishSave();
+  assert.equal(await page.evaluate(() => window.__savedPath), "/notes/網頁語法.md");
+  assert.ok((await page.evaluate(() => window.__saved)).includes("換文件前的字"), "前一份照樣存完");
+  assert.ok((await page.title()).startsWith("sample.md"), "新文件保留自己的路徑，也沒有變成未儲存");
+  assert.equal(await page.evaluate(() => window.__draftCleared), 0, "前一份存完不動新文件的草稿");
+  await typeAtEnd("新文件的字");
+  await page.evaluate(() => (window.__saved = null));
+  assert.ok((await save()).includes("新文件的字"));
+  assert.equal(
+    await page.evaluate(() => window.__savedPath),
+    "/notes/sample.md",
+    "新文件存到自己的檔案，不會蓋掉前一份",
+  );
+
+  // 存檔還沒寫完就改名：之後要存到新的檔名
+  await typeAtEnd("改名途中的字");
+  await startSlowSave();
+  await page.locator(".tree-file", { hasText: "sample.md" }).focus();
+  await page.keyboard.press("F2");
+  await page.locator(".tree-input").fill("sample-新名字.md");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.title.startsWith("● sample-新名字.md"));
+  await finishSave();
+  assert.ok(
+    (await page.title()).startsWith("● sample-新名字.md"),
+    "寫到的是舊檔名，新檔名還沒有這些內容，所以仍是未儲存",
+  );
+  await page.evaluate(() => (window.__saved = null));
+  assert.ok((await save()).includes("改名途中的字"));
+  assert.equal(await page.evaluate(() => window.__savedPath), "/notes/sample-新名字.md");
 
   // ---- 階段 6：當機復原 ----
   await page.evaluate(() =>

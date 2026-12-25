@@ -106,6 +106,9 @@ const doc = {
   savedText: "",
 };
 
+/** 編輯器每載入一份文件就加一。非同步的動作做完後，用它判斷眼前是不是還是同一份。 */
+let documentId = 0;
+
 const appWindow = getCurrentWindow();
 
 let mode: EditorMode = "live";
@@ -326,7 +329,7 @@ function onTextChanged() {
 const SAFETY_DELAY = 2000;
 let safetyTimer: number | undefined;
 
-/** 停止輸入一小段時間後：有開自動儲存就存檔，否則把未儲存的內容寫成草稿。 */
+/** 停止輸入一小段時間後：有開自動儲存就存檔；沒開或沒存成，就把未儲存的內容寫成草稿。 */
 function scheduleSafetyNet() {
   window.clearTimeout(safetyTimer);
   safetyTimer = window.setTimeout(() => void runSafetyNet(), SAFETY_DELAY);
@@ -338,8 +341,13 @@ async function runSafetyNet() {
     return;
   }
   if (settings.autoSave && doc.path) {
-    if (await writeTo(doc.path, { quiet: true })) setStatus(`已自動儲存 ${new Date().toLocaleTimeString()}`);
-    return;
+    const id = documentId;
+    if (await writeTo(doc.path, { quiet: true })) {
+      setStatus(`已自動儲存 ${new Date().toLocaleTimeString()}`);
+      return;
+    }
+    // 等待期間換了文件：前一份的修改是使用者選擇放棄的，不必留草稿
+    if (id !== documentId || !isDirty()) return;
   }
   try {
     await backend.writeDraft({
@@ -488,6 +496,7 @@ function loadIntoEditor(
   lineEnding: LineEnding,
   bom: boolean,
 ) {
+  documentId++;
   Object.assign(doc, { path, lineEnding, bom, savedText: text });
   view.setState(createState(text));
   toolbar?.update();
@@ -985,7 +994,14 @@ els.sidebar.querySelector(".tabs")!.addEventListener("click", (event) => {
   else if (button?.dataset.action === "refreshFiles") void fileTree.refresh();
 });
 
+/**
+ * 把目前的內容寫到 `path`。寫檔期間使用者可以繼續操作，所以寫完後要先確認
+ * 眼前還是同一份文件、同一個路徑，才更新文件的狀態。
+ * 回傳 true 代表目前的文件已經存好。
+ */
 async function writeTo(path: string, options: { quiet?: boolean } = {}): Promise<boolean> {
+  const id = documentId;
+  const startPath = doc.path;
   const text = currentText();
   try {
     await backend.saveDocument(path, {
@@ -995,10 +1011,15 @@ async function writeTo(path: string, options: { quiet?: boolean } = {}): Promise
     });
   } catch (err) {
     // 自動儲存失敗只在狀態列提示，不跳對話框打斷輸入
-    if (options.quiet) setStatus(`自動儲存失敗：${err}`);
-    else await message(String(err), { title: "無法儲存檔案", kind: "error" });
+    if (!options.quiet) await message(String(err), { title: "無法儲存檔案", kind: "error" });
+    else if (id === documentId) setStatus(`自動儲存失敗：${err}`);
     return false;
   }
+  // 已經換成別的文件：剛才存的是前一份，不能把它的路徑和內容記到現在這份上，
+  // 否則下次存檔會用新文件的內容蓋掉前一份的檔案
+  if (id !== documentId) return false;
+  // 同一份文件，但等待期間改了名或另存到別處：剛才寫的是舊路徑，新路徑還沒有這些內容
+  if (path === startPath && doc.path !== startPath) return false;
   if (doc.path !== path) {
     doc.path = path;
     rememberFile(path);
