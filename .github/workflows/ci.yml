@@ -55,7 +55,8 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-latest }
-          - { name: macOS, os: macos-latest }
+          # macOS 不在這裡建置：GitHub 的 macOS 機器常排不到，會讓整個 CI 失敗。
+          # macOS 只在 Release workflow 建置。
           - { name: Linux, os: ubuntu-22.04 }
     runs-on: ${{ matrix.os }}
     steps:
@@ -81,7 +82,6 @@ jobs:
           path: |
             target/release/bundle/**/*.exe
             target/release/bundle/**/*.msi
-            target/release/bundle/**/*.dmg
             target/release/bundle/**/*.deb
             target/release/bundle/**/*.rpm
             target/release/bundle/**/*.AppImage
