@@ -44,5 +44,6 @@ Tauri 的更新外掛（`tauri-plugin-updater`）要求每個更新檔都用一�
 
 ### 其他平台
 
+- CI 只建置 Windows，所以 macOS 與 Linux 專屬的編譯問題要到跑 Release 時才會發現。
 - macOS 只建置 Apple Silicon 版；Intel Mac 需要另外加一組建置。
 - Linux 產生 `.deb`、`.rpm`、`.AppImage`，沒有上架到任何套件庫。

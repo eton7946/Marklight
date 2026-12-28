@@ -47,24 +47,14 @@ jobs:
       - name: 真實瀏覽器測試（游標、輸入法、往返一致）
         run: npm run e2e
 
+  # 只建置 Windows。macOS 與 Linux 的安裝檔只在 Release workflow 建置：
+  # GitHub 的 macOS 機器常排不到，會讓整個 CI 失敗。
   app:
-    name: 建置（${{ matrix.name }}）
+    name: 建置（Windows）
     needs: [core, frontend]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Windows, os: windows-latest }
-          - { name: macOS, os: macos-latest }
-          - { name: Linux, os: ubuntu-22.04 }
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 安裝 Linux 系統套件
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -76,12 +66,8 @@ jobs:
       - run: npm run tauri build
       - uses: actions/upload-artifact@v4
         with:
-          name: marklight-${{ matrix.name }}
+          name: marklight-Windows
           if-no-files-found: error
           path: |
             target/release/bundle/**/*.exe
             target/release/bundle/**/*.msi
-            target/release/bundle/**/*.dmg
-            target/release/bundle/**/*.deb
-            target/release/bundle/**/*.rpm
-            target/release/bundle/**/*.AppImage
